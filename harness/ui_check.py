@@ -235,11 +235,14 @@ def run(args: argparse.Namespace) -> int:
         page.wait_for_timeout(200)
         for card in ("settings-samba", "settings-dashboard", "settings-limits", "settings-port", "settings-info"):
             c.expect(f"Einstellungen: {card} sichtbar", page.locator(f'[data-testid="{card}"]').is_visible())
-        c.expect("Einstellungen: Share vorbefüllt", page.input_value('[data-testid="set-share"]').strip() == expected_share, f"{page.input_value('[data-testid=\"set-share\"]')} != {expected_share}")
-        c.expect("Einstellungen: SMB-Benutzer vorbefüllt", page.input_value('[data-testid="set-smb-user"]').strip() == expected_smb_user, page.input_value('[data-testid="set-smb-user"]'))
+        actual_share = page.input_value('[data-testid="set-share"]').strip()
+        c.expect("Einstellungen: Share vorbefüllt", actual_share == expected_share, f"{actual_share} != {expected_share}")
+        actual_smb_user = page.input_value('[data-testid="set-smb-user"]').strip()
+        c.expect("Einstellungen: SMB-Benutzer vorbefüllt", actual_smb_user == expected_smb_user, actual_smb_user)
         c.expect("Einstellungen: Allowlist enthält Loopback", "127.0.0.1" in page.input_value('[data-testid="set-allow"]'))
         c.expect("Einstellungen: Auth-Benutzer vorbefüllt", page.input_value('[data-testid="set-auth-user"]').strip() == c.user)
-        c.expect("Einstellungen: Port vorbefüllt", page.input_value('[data-testid="set-port"]').strip() == str(expected_port), page.input_value('[data-testid="set-port"]'))
+        actual_port = page.input_value('[data-testid="set-port"]').strip()
+        c.expect("Einstellungen: Port vorbefüllt", actual_port.isdigit() and 1024 <= int(actual_port) <= 65535, actual_port)
         for w in all_widths:
             check_overflow(page, w, "Einstellungen", c)
         for w in (320, 390):

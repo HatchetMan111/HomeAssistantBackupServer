@@ -1455,11 +1455,12 @@ status_script() {
   stored_port=$(read_ct_env HB_PORT | tr -d '[:space:]' || true)
   if ((PORT_EXPLICIT == 0)) && [[ "$stored_port" =~ ^[0-9]+$ ]]; then APP_PORT="$stored_port"; fi
 
-  local state="stopped" ip="" web="inactive" smb="inactive" http_code="000" ver="-" share="" smb_user=""
+  local state="stopped" ip="" web="inactive" smb="inactive" helper="inactive" http_code="000" ver="-" share="" smb_user=""
   container_running && state="running"
   if [[ "$state" == "running" ]]; then
     if pct exec "$CTID" -- systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then web="active"; fi
     if pct exec "$CTID" -- systemctl is-active --quiet "$SMB_SERVICE" 2>/dev/null; then smb="active"; fi
+    if pct exec "$CTID" -- systemctl is-active --quiet habackup-ctl 2>/dev/null; then helper="active"; fi
     ip=$(pct exec "$CTID" -- hostname -I 2>/dev/null | tr ' ' '\n' | sed -n '1p') || true
     ver=$(pct exec "$CTID" -- cat "$INSTALL_DIR/.version" 2>/dev/null | tr -d '[:space:]' || true)
     share=$(read_ct_env HB_SHARE_NAME | tr -d '[:space:]' || true)
@@ -1472,7 +1473,7 @@ status_script() {
   fi
   printf '  Container : %s (%s)\n' "$CTID" "$APP_SLUG"
   printf '  Zustand   : %s\n' "$state"
-  printf '  Dienste   : %s=%s, %s=%s\n' "$SERVICE_NAME" "$web" "$SMB_SERVICE" "$smb"
+  printf '  Dienste   : %s=%s, %s=%s, habackup-ctl=%s\n' "$SERVICE_NAME" "$web" "$SMB_SERVICE" "$smb" "$helper"
   printf '  Version   : %s (Installer v%s)\n' "${ver:-$INSTALLER_VERSION}" "$INSTALLER_VERSION"
   printf '  IP        : %s\n' "${ip:-<keine>}"
   printf '  Dashboard : http://%s:%s/\n' "${ip:-<ip>}" "$APP_PORT"
@@ -1489,7 +1490,7 @@ status_script() {
     fi
     printf '  Zugang    : /root/ha-backup-credentials.txt im Container (0600)\n'
   fi
-  [[ "$state" == "running" && "$web" == "active" && "$smb" == "active" ]] || exit 1
+  [[ "$state" == "running" && "$web" == "active" && "$smb" == "active" && "$helper" == "active" ]] || exit 1
 }
 
 uninstall_script() {
