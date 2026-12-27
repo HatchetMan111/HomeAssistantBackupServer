@@ -10,7 +10,7 @@ Ein kleiner, unprivilegierter LXC mit **Samba-Freigabe für Home-Assistant-Backu
 | --- | --- |
 | ![Dashboard Desktop](docs/preview.png) | ![Dashboard Mobil](docs/preview-mobile.png) |
 
-> Screenshots: lokale Testdaten (werden nach dem Live-Test durch Aufnahmen der echten Instanz ersetzt).
+> Screenshots der Live-Instanz (CT 123 auf ProxSmartHome). Die drei Demo-Backup-Dateien wurden für die Aufnahme per SMB angelegt und danach aus der Freigabe entfernt.
 
 ---
 
@@ -186,7 +186,7 @@ Typische Fehlerbilder:
   ```bash
   bash harness/run.sh
   ```
-- **UI-Check (Playwright):** 48 Checks – Login, falsches Passwort, Dashboard-Inhalte, Überläufe Mobile 320–430 px + Tablet 768 px + Desktop 1024–1920 px, Touch-Ziele ≥ 40 px, Inputs ≥ 16 px, `:focus-visible`, PWA-Manifest/Icons, Service Worker, Offline-Shell + Offline-Meldung, keine JS-Fehler; Screenshots.
+- **UI-Check (Playwright):** 49 Checks – Login, falsches Passwort, Dashboard-Inhalte, Überläufe Mobile 320–430 px + Tablet 768 px + Desktop 1024–1920 px, Touch-Ziele ≥ 40 px, Inputs ≥ 16 px, `:focus-visible`, PWA-Manifest/Icons, Service Worker, Offline-Shell + Offline-Meldung, keine JS-Fehler; Screenshots.
   ```bash
   python3 harness/ui_check.py --url http://127.0.0.1:8080 --user admin --password '…' --screenshots-dir docs
   ```
@@ -194,7 +194,28 @@ Typische Fehlerbilder:
 
 ### Live-Nachweis
 
-_Folgt nach dem Live-Test auf ProxSmartHome (Datum, Commit, CT-ID/IP, Exit-Codes, Update-/Reboot-Test, UI-Check, Screenshots)._
+**27.12.2026 – ProxSmartHome (Proxmox VE 9.1.1), Code-Stand `a274767`**, Installation über den veröffentlichten One-Liner:
+
+| Punkt | Ergebnis |
+| --- | --- |
+| Container | CT **123** `habackup`, unprivileged, 1 vCPU / 512 MB RAM, `onboot: 1` |
+| Netzwerk | DHCP, **10.120.1.145**; Dashboard `http://10.120.1.145:8080/` |
+| Storage | rootfs `local-lvm` 4 GB (thin), Datenvolumen `mp0` 8 GB auf `local-lvm` → `/srv/ha-backup` (bewusst klein, weil der Thin-Pool des Testhosts nur knapp Platz hatte; Default sind 32 GB) |
+| Installation | `--non-interactive --force --id 123 --storage local-lvm --data-storage local-lvm --data-size 8 --ha-ip 192.168.178.0/24` → **Exit 0**; SMB-Selbsttest (put/ls/rm) grün |
+| Dienste | `habackup-web` und `smbd` `active`/`enabled`; `/health` 200; `/api/status` ohne Login 401, mit Login 200 |
+| Samba | `hosts allow = 127.0.0.1 192.168.178.0/24`; Loopback-Zugriff erlaubt, Zugriff von nicht erlaubter IP (Container-IP) wird mit `NT_STATUS_INVALID_NETWORK_RESPONSE` abgelehnt |
+| Backups | drei Demo-Dateien per SMB hochgeladen → im Dashboard sichtbar; nach den Screenshots per SMB gelöscht → Dashboard „Noch kein Backup“, Health `empty` |
+| Update | über den veröffentlichten One-Liner `--update` → **Exit 0**; Credentials- und `smb.conf`-Hash unverändert, Daten erhalten, Dienste aktiv |
+| Reboot | `pct reboot 123` → Dienste wieder aktiv, IP unverändert, `/health` 200, API 401/200, `onboot: 1` |
+| Status | `--status` über den veröffentlichten One-Liner → **Exit 0**, Dienste aktiv, Health 200 |
+| UI-Check | **49/49** grün über SSH-Tunnel (`127.0.0.1:18080`): Desktop, Tablet, Mobile 320–430 px, PWA/Service Worker/Offline; Screenshots `docs/preview.png` + `docs/preview-mobile.png` |
+| HA-Nähe | Container erreicht `http://192.168.178.53:8123/` mit HTTP 200 (Ping OK) – die HA-IP liegt in der Samba-Allowlist |
+
+**Zwei im Live-Test gefundene und behobene Fehler** (beide in `a274767`):
+1. `chown -R` über das frisch formatierte Datenvolumen scheiterte im unprivilegierten LXC an `lost+found` (Host-root → nobody). Jetzt wird der Mountpunkt einzeln und der Inhalt mit `! -name lost+found` übereignet; Samba blendet `lost+found` per `veto files` aus.
+2. Beim Update standen Anführungszeichen um `HB_ALLOW` in `.env.runtime` und landeten in `smb.conf`; Samba lehnte die Verbindung ab. Außerdem fehlte direkt nach dem `smbd`-Neustart ein Retry im SMB-Selbsttest. Jetzt werden Quotes beim Lesen entfernt, ohne Quotes geschrieben und der Selbsttest versucht es bis zu 8×.
+
+**Noch offen (manueller Schritt in Home Assistant):** Netzwerkspeicher unter *Einstellungen → System → Speicher → Speicher hinzufügen* (CIFS, Server `10.120.1.145`, Freigabe `habackup`, Nutzung **Backup**) eintragen, unter *Backups → Backup-Einstellungen → Orte* aktivieren, manuelles Backup starten und einmal einen Restore testen. Ein HA-Login/Token lag nicht vor; der Test-Container bleibt auf ProxSmartHome laufen, bis Phil ihn behalten oder mit `--uninstall --yes` entfernen möchte.
 
 ---
 
