@@ -935,8 +935,16 @@ if ! id -u "$SMB_USER" >/dev/null 2>&1; then
   useradd --system --gid "$SMB_USER" --home-dir "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin "$SMB_USER"
 fi
 mkdir -p "$DATA_DIR"
-if ! chown -R "$SMB_USER:$SMB_USER" "$DATA_DIR"; then
+# Bei neu formatierten Proxmox-Volumes liegt ein lost+found (Host-root → im
+# unprivilegierten Container nobody) im Mountpunkt; rekursives chown bricht
+# daran ab. Daher den Mountpunkt selbst chownen und alle übrigen Einträge
+# einzeln – lost+found ausgenommen (wird im Samba-Share zusätzlich versteckt).
+if ! chown "$SMB_USER:$SMB_USER" "$DATA_DIR"; then
   echo "[setup] Datenverzeichnis ${DATA_DIR} nicht beschreibbar – bei Bind-Mount Besitzrechte/UID-Mapping prüfen." >&2
+  exit 1
+fi
+if ! find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name 'lost+found' -exec chown -R "$SMB_USER:$SMB_USER" {} +; then
+  echo "[setup] Inhalte von ${DATA_DIR} nicht übertragbar – bei Bind-Mount Besitzrechte/UID-Mapping prüfen." >&2
   exit 1
 fi
 chmod 750 "$DATA_DIR"

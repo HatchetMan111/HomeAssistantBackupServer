@@ -33,3 +33,4 @@
    directory mask = 0750
    ea support = no
    store dos attributes = no
+   veto files = /lost+found/
