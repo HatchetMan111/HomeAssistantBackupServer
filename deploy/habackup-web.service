@@ -1,0 +1,43 @@
+[Unit]
+Description=HA Backup Server – Status-Dashboard (Home Assistant Backup-Ziel)
+Documentation=https://github.com/HatchetMan111/HomeAssistantBackupServer
+After=network-online.target smbd.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=habackup
+Group=habackup
+WorkingDirectory=/opt/habackup
+EnvironmentFile=/opt/habackup/.env.runtime
+ExecStart=/opt/habackup/.venv/bin/uvicorn habackup.main:app --app-dir /opt/habackup/app/backend --host 0.0.0.0 --port ${HB_PORT} --no-server-header --no-access-log
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+PrivateDevices=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

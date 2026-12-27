@@ -1,0 +1,35 @@
+# HA Backup Server – Samba-Konfiguration (von habackup.sh erzeugt)
+# Nur SMB über Port 445, nur für die angegebene HA-IP / das Subnetz, kein Gastzugang.
+[global]
+   workgroup = WORKGROUP
+   server string = HA Backup Server
+   server role = standalone server
+   security = user
+   map to guest = never
+   disable netbios = yes
+   smb ports = 445
+   server min protocol = SMB2_10
+   server max protocol = SMB3
+   load printers = no
+   printing = bsd
+   printcap name = /dev/null
+   disable spoolss = yes
+   hosts allow = __HB_ALLOW__
+   hosts deny = ALL
+   log file = /var/log/samba/log.%m
+   max log size = 1000
+   logging = file
+
+[__HB_SHARE__]
+   comment = Home Assistant Backups
+   path = __HB_DATA_DIR__
+   browseable = yes
+   read only = no
+   guest ok = no
+   valid users = __HB_SMB_USER__
+   force user = __HB_SMB_USER__
+   force group = __HB_SMB_USER__
+   create mask = 0640
+   directory mask = 0750
+   ea support = no
+   store dos attributes = no
