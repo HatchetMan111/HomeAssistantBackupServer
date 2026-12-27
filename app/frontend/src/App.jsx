@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './icons'
-import { formatAge, formatBytes, formatClock, formatDate, formatHours, formatPercent } from './lib/format'
+import { Overview } from './Overview'
+import { SettingsView } from './Settings'
+import { formatClock } from './lib/format'
 
 const AUTH_KEY = 'habackup.auth.v1'
 const SNAPSHOT_KEY = 'habackup.snapshot.v1'
@@ -31,48 +33,25 @@ function writeSession(key, value) {
   }
 }
 
-async function copyText(value) {
+async function requestWithAuth(currentAuth, path, { method = 'GET', body } = {}) {
+  const headers = { Authorization: `Basic ${currentAuth.token}`, Accept: 'application/json' }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    headers['X-HABACKUP-ACTION'] = '1'
+  }
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+  })
+  let data = null
   try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(value)
-      return true
-    }
+    data = await response.json()
   } catch {
-    // Fallback unten
+    // Antwort ohne JSON-Body (z. B. 502)
   }
-  try {
-    const area = document.createElement('textarea')
-    area.value = value
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
-    area.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(area)
-    return ok
-  } catch {
-    return false
-  }
-}
-
-function CopyButton({ value, label = 'Kopieren' }) {
-  const [copied, setCopied] = useState(false)
-  const timer = useRef(null)
-  useEffect(() => () => clearTimeout(timer.current), [])
-  async function handleCopy() {
-    const ok = await copyText(value)
-    if (!ok) return
-    setCopied(true)
-    clearTimeout(timer.current)
-    timer.current = setTimeout(() => setCopied(false), 1800)
-  }
-  return (
-    <button type="button" className="copy-btn" onClick={handleCopy} aria-label={`${label}: ${value}`}>
-      <Icon name={copied ? 'check' : 'copy'} size={14} />
-      <span>{copied ? 'Kopiert' : label}</span>
-    </button>
-  )
+  return { response, data }
 }
 
 function Brand({ compact = false }) {
@@ -107,7 +86,9 @@ function LoginScreen({ onSubmit, loading, error }) {
           <Brand compact />
         </div>
         <h2 className="login-title">Anmelden</h2>
-        <p className="login-sub">Melde dich an, um Speicher, Backups und den Status deines Backup-Ziels zu sehen.</p>
+        <p className="login-sub">
+          Melde dich an, um Speicher, Backups und Zugangsdaten deines Backup-Ziels zu sehen – und alles direkt im Browser einzustellen.
+        </p>
         <form onSubmit={handleSubmit} data-testid="login-form" noValidate>
           <div className="field">
             <label htmlFor="login-user">Benutzername</label>
@@ -169,7 +150,8 @@ function LoginScreen({ onSubmit, loading, error }) {
         <p className="login-note">
           <Icon name="key" size={16} />
           <span>
-            Zugangsdaten stehen in der Installer-Zusammenfassung oder unter <code>/root/ha-backup-credentials.txt</code> im Container.
+            Zugangsdaten stehen in der Installer-Zusammenfassung oder unter <code>/root/ha-backup-credentials.txt</code> im Container. Nach dem
+            Anmelden werden sie im Dashboard angezeigt und können dort geändert werden.
           </span>
         </p>
       </div>
@@ -177,13 +159,42 @@ function LoginScreen({ onSubmit, loading, error }) {
   )
 }
 
-function TopBar({ onRefresh, refreshing, onLogout }) {
+function TopBar({ view, onNavigate, onRefresh, refreshing, onLogout }) {
   return (
     <header className="topbar">
       <div className="container topbar-inner">
         <Brand />
+        <nav className="tabs" aria-label="Hauptnavigation">
+          <button
+            type="button"
+            className={`tab ${view === 'overview' ? 'active' : ''}`}
+            onClick={() => onNavigate('overview')}
+            aria-current={view === 'overview' ? 'page' : undefined}
+            data-testid="nav-overview"
+          >
+            <Icon name="home" size={17} />
+            <span>Übersicht</span>
+          </button>
+          <button
+            type="button"
+            className={`tab ${view === 'settings' ? 'active' : ''}`}
+            onClick={() => onNavigate('settings')}
+            aria-current={view === 'settings' ? 'page' : undefined}
+            data-testid="nav-settings"
+          >
+            <Icon name="sliders" size={17} />
+            <span>Einstellungen</span>
+          </button>
+        </nav>
         <div className="topbar-actions">
-          <button type="button" className="btn" onClick={onRefresh} disabled={refreshing} aria-label="Status aktualisieren" data-testid="refresh-button">
+          <button
+            type="button"
+            className="btn"
+            onClick={onRefresh}
+            disabled={refreshing}
+            aria-label="Status aktualisieren"
+            data-testid="refresh-button"
+          >
             <Icon name="refresh" size={17} className={refreshing ? 'spin' : ''} />
             <span className="btn-label">Aktualisieren</span>
           </button>
@@ -197,308 +208,37 @@ function TopBar({ onRefresh, refreshing, onLogout }) {
   )
 }
 
-function StatusCard({ status }) {
-  const health = status.health
-  const newest = status.backups.newest
+function PortRestartOverlay({ port, restartIn }) {
+  const [remaining, setRemaining] = useState(Math.max(1, Math.ceil(restartIn) + 2))
+  const targetUrl = `${window.location.protocol}//${window.location.hostname}:${port}/`
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setRemaining((value) => (value <= 1 ? 0 : value - 1))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (remaining <= 0) window.location.assign(targetUrl)
+  }, [remaining, targetUrl])
+
   return (
-    <section className="card card-status" data-testid="status-card" aria-labelledby="status-title">
-      <h2 className="card-title" id="status-title">
-        <Icon name="shield" size={17} /> Backup-Status
-      </h2>
-      <div className="status-head">
-        <span className={`badge state-${health.state}`} data-testid="health-badge">
-          <span className="dot" />
-          {health.label}
-        </span>
-        <span className="status-count">{status.backups.count === 1 ? '1 Backup auf dem Share' : `${status.backups.count} Backups auf dem Share`}</span>
-      </div>
-      <div className="status-age" data-testid="status-age">
-        {newest ? formatAge(newest.age_seconds) : 'Noch keins'}
-      </div>
-      {newest ? (
-        <p className="status-newest">
-          Letztes Backup: <span className="name mono">{newest.name}</span> · {formatBytes(newest.size_bytes)}
+    <div className="overlay" role="alertdialog" aria-modal="true" aria-labelledby="port-overlay-title" data-testid="port-overlay">
+      <div className="overlay-card">
+        <div className="spinner" aria-hidden="true" />
+        <h2 id="port-overlay-title">Dashboard wird umgestellt …</h2>
+        <p>
+          Der neue Port <strong className="mono">{port}</strong> ist gespeichert. Das Dashboard startet neu und ist gleich unter{' '}
+          <code>{targetUrl}</code> erreichbar. Dort meldest du dich ggf. einmal neu an.
         </p>
-      ) : (
-        <p className="status-newest">Sobald Home Assistant ein Backup schreibt, erscheint es hier.</p>
-      )}
-      <p className="status-msg">{health.message}</p>
-      <p className="status-foot">
-        Ampel: grün bis {formatHours(status.thresholds.warn_hours)} · gelb bis {formatHours(status.thresholds.error_hours)} · danach rot
-      </p>
-    </section>
-  )
-}
-
-function StorageCard({ status }) {
-  const storage = status.storage
-  const barClass = storage.percent_used >= 90 ? 'error' : storage.percent_used >= 75 ? 'warn' : ''
-  return (
-    <section className="card" aria-labelledby="storage-title" data-testid="storage-card">
-      <h2 className="card-title" id="storage-title">
-        <Icon name="drive" size={17} /> Speicher
-      </h2>
-      {storage.exists ? (
-        <>
-          <div className="big-number">
-            {formatPercent(storage.percent_used)} <span className="big-number-sub">belegt</span>
-          </div>
-          <div
-            className="bar"
-            role="progressbar"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow={Math.round(storage.percent_used)}
-            aria-label="Speicherbelegung"
-          >
-            <div className={`bar-fill ${barClass}`} style={{ width: `${Math.min(100, Math.max(0, storage.percent_used))}%` }} />
-          </div>
-          <div className="stat-row">
-            <span>
-              <strong>{formatBytes(storage.used_bytes)}</strong> belegt
-            </span>
-            <span>
-              <strong>{formatBytes(storage.free_bytes)}</strong> frei
-            </span>
-          </div>
-          <div className="mini-stats">
-            <div className="mini">
-              <div className="mini-label">Backups</div>
-              <div className="mini-value">{status.backups.count}</div>
-            </div>
-            <div className="mini">
-              <div className="mini-label">Backup-Größe</div>
-              <div className="mini-value">{formatBytes(status.backups.total_bytes)}</div>
-            </div>
-          </div>
-        </>
-      ) : (
-        <div className="empty-inline">
-          Das Datenverzeichnis <code>{status.share.path}</code> ist nicht eingebunden. Bitte den Mount im Container prüfen.
-        </div>
-      )}
-      <p className="card-note">Gesamt {formatBytes(storage.total_bytes)} · Wie viele Backups aufbewahrt werden, stellt Home Assistant ein.</p>
-    </section>
-  )
-}
-
-function ShareCard({ status }) {
-  const active = status.samba.active
-  return (
-    <section className="card" aria-labelledby="share-title" data-testid="share-card">
-      <h2 className="card-title" id="share-title">
-        <Icon name="share" size={17} /> Samba-Freigabe
-      </h2>
-      <div className="share-list">
-        <div className="share-row">
-          <span className="share-label">Status</span>
-          <span className="share-value">
-            <span className={`dot ${active ? '' : 'off'}`} /> {active ? 'Samba läuft' : `Samba nicht aktiv (${status.samba.state})`}
-          </span>
-        </div>
-        <div className="share-row">
-          <span className="share-label">Server</span>
-          <div className="share-value">
-            <span className="mono">{status.server_ip || 'unbekannt'}</span>
-            {status.server_ip && <CopyButton value={status.server_ip} label="IP" />}
-          </div>
-        </div>
-        <div className="share-row">
-          <span className="share-label">Freigabe</span>
-          <div className="share-value">
-            <span className="mono">{status.share.name}</span>
-          </div>
-        </div>
-        <div className="share-row">
-          <span className="share-label">Netzwerkpfad</span>
-          <div className="share-value">
-            <span className="mono">{status.share.unc}</span>
-            <CopyButton value={status.share.unc} label="Pfad" />
-          </div>
-        </div>
-        <div className="share-row">
-          <span className="share-label">Benutzer</span>
-          <div className="share-value">
-            <span className="mono">{status.share.smb_user}</span>
-          </div>
-        </div>
+        <p className="overlay-count" data-testid="port-overlay-count">
+          {remaining > 0 ? `Weiterleitung in ${remaining} Sek.` : 'Weiterleitung …'}
+        </p>
+        <a className="btn btn-primary btn-inline" href={targetUrl}>
+          Jetzt öffnen
+        </a>
       </div>
-      <p className="card-note">
-        Passwort: siehe Installer-Zusammenfassung oder <code>/root/ha-backup-credentials.txt</code> im Container.
-      </p>
-    </section>
-  )
-}
-
-function BackupList({ status }) {
-  const items = status.backups.items
-  const count = status.backups.count
-  return (
-    <section className="section" aria-labelledby="backups-title" data-testid="backup-section">
-      <div className="section-head">
-        <div>
-          <h2 id="backups-title">Backups auf dem Share</h2>
-          <p className="section-sub">
-            {count === 0 ? 'Noch keine Dateien' : `${count} ${count === 1 ? 'Datei' : 'Dateien'} · ${formatBytes(status.backups.total_bytes)} gesamt`}
-          </p>
-        </div>
-      </div>
-      <div className="card backup-card">
-        {items.length === 0 ? (
-          <div className="empty" data-testid="backup-empty">
-            <div className="empty-icon">
-              <Icon name="drive" size={28} />
-            </div>
-            <strong>Noch keine Backups</strong>
-            Richte die Freigabe in Home Assistant als Backup-Ziel ein und starte ein Backup – dann erscheint die Datei hier.
-          </div>
-        ) : (
-          <>
-            <div className="backup-head" aria-hidden="true">
-              <span>Datei</span>
-              <span>Größe</span>
-              <span>Datum</span>
-              <span>Alter</span>
-            </div>
-            <ul className="backup-list" data-testid="backup-list">
-              {items.map((item) => (
-                <li className="backup-item" key={item.name}>
-                  <span className="b-name" title={item.name}>
-                    {item.name}
-                  </span>
-                  <span className="b-size">{formatBytes(item.size_bytes)}</span>
-                  <span className="b-date">{formatDate(item.modified_at)}</span>
-                  <span className="b-age">{formatAge(item.age_seconds)}</span>
-                </li>
-              ))}
-            </ul>
-            {count > items.length && (
-              <p className="more-note">
-                … und {count - items.length} weitere {count - items.length === 1 ? 'Datei' : 'Dateien'} (Anzeige auf {items.length} begrenzt).
-              </p>
-            )}
-          </>
-        )}
-      </div>
-    </section>
-  )
-}
-
-function SetupGuide({ status }) {
-  return (
-    <section className="card guide-card" aria-labelledby="guide-title" data-testid="setup-guide">
-      <h2 className="card-title" id="guide-title">
-        <Icon name="server" size={17} /> In Home Assistant einbinden
-      </h2>
-      <ol className="guide-steps">
-        <li className="guide-step">
-          <span className="step-num">1</span>
-          <div className="step-body">
-            <p>
-              In Home Assistant <strong>Einstellungen → System → Speicher</strong> öffnen und <strong>Speicher hinzufügen</strong> wählen.
-            </p>
-          </div>
-        </li>
-        <li className="guide-step">
-          <span className="step-num">2</span>
-          <div className="step-body">
-            <p>
-              Typ <strong>Samba/Windows (CIFS)</strong> wählen, Nutzung <strong>Backup</strong> und diese Werte eintragen:
-            </p>
-            <div className="chips">
-              <span className="chip">
-                Server <code className="mono">{status.server_ip || '<CT-IP>'}</code>
-                {status.server_ip && <CopyButton value={status.server_ip} label="IP" />}
-              </span>
-              <span className="chip">
-                Freigabe <code className="mono">{status.share.name}</code>
-              </span>
-              <span className="chip">
-                Benutzer <code className="mono">{status.share.smb_user}</code>
-              </span>
-              <span className="chip">Protokoll: Auto (2.1+)</span>
-            </div>
-            <p className="step-hint">Passwort: das SMB-Passwort aus der Installer-Zusammenfassung (auch in <code>/root/ha-backup-credentials.txt</code>).</p>
-          </div>
-        </li>
-        <li className="guide-step">
-          <span className="step-num">3</span>
-          <div className="step-body">
-            <p>
-              Unter <strong>Einstellungen → System → Backups → Backup-Einstellungen → Orte</strong> die neue Freigabe als Backup-Ziel aktivieren.
-            </p>
-          </div>
-        </li>
-        <li className="guide-step">
-          <span className="step-num">4</span>
-          <div className="step-body">
-            <p>
-              Automatisches Backup einrichten (z. B. täglich, 3 Backups behalten) und das <strong>Emergency Kit</strong> mit dem Schlüssel sicher
-              aufbewahren.
-            </p>
-          </div>
-        </li>
-        <li className="guide-step">
-          <span className="step-num">5</span>
-          <div className="step-body">
-            <p>
-              Ein manuelles Backup starten – es erscheint nach kurzer Zeit in der Liste oben. Einmal einen Restore testen, damit das Backup im
-              Ernstfall wirklich hilft.
-            </p>
-          </div>
-        </li>
-      </ol>
-      <div className="notice">
-        <Icon name="lock" size={18} />
-        <span>
-          Home Assistant legt Backups verschlüsselt ab. Ohne Emergency-Kit bzw. Passwort lassen sie sich nicht wiederherstellen – das Passwort
-          gehört nicht auf denselben Server.
-        </span>
-      </div>
-    </section>
-  )
-}
-
-function Dashboard({ auth, status, offline, lastUpdated, loading, error, onRefresh, onLogout }) {
-  return (
-    <div className="app-shell">
-      <TopBar onRefresh={() => onRefresh()} refreshing={loading} onLogout={onLogout} />
-      <main className="container main-content">
-        {offline && (
-          <div className="banner warn" role="status" data-testid="offline-banner">
-            <Icon name="wifiOff" size={18} />
-            <span>
-              Keine Verbindung zum Server – angezeigt wird der letzte bekannte Stand{lastUpdated ? ` von ${formatClock(lastUpdated)}` : ''}.
-            </span>
-          </div>
-        )}
-        {error && !offline && (
-          <div className="banner error" role="alert">
-            <Icon name="alert" size={18} />
-            <span>{error}</span>
-          </div>
-        )}
-        <div className="top-grid">
-          <StatusCard status={status} />
-          <StorageCard status={status} />
-          <ShareCard status={status} />
-        </div>
-        <BackupList status={status} />
-        <SetupGuide status={status} />
-      </main>
-      <footer className="footer">
-        <div className="container footer-inner">
-          <span>
-            HA Backup Server v{status.version} · {status.hostname} · angemeldet als <strong>{auth.user}</strong>
-          </span>
-          <span className="footer-meta">
-            Zuletzt aktualisiert: {formatClock(lastUpdated)}
-            <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
-              Projekt auf GitHub <Icon name="external" size={13} />
-            </a>
-          </span>
-        </div>
-      </footer>
     </div>
   )
 }
@@ -514,7 +254,7 @@ function LoadingScreen({ error, onRetry }) {
             </div>
             <strong>Server nicht erreichbar</strong>
             <p>{error}</p>
-            <button type="button" className="btn btn-primary" onClick={onRetry}>
+            <button type="button" className="btn btn-primary btn-inline" onClick={onRetry}>
               <Icon name="refresh" size={17} /> Erneut versuchen
             </button>
           </div>
@@ -532,6 +272,13 @@ function LoadingScreen({ error, onRetry }) {
 export default function App() {
   const [auth, setAuth] = useState(() => readSession(AUTH_KEY))
   const [status, setStatus] = useState(null)
+  const [settings, setSettings] = useState(null)
+  const [settingsError, setSettingsError] = useState('')
+  const [credentials, setCredentials] = useState(null)
+  const [credsLoading, setCredsLoading] = useState(false)
+  const [credsError, setCredsError] = useState('')
+  const [view, setView] = useState('overview')
+  const [portChange, setPortChange] = useState(null)
   const [offline, setOffline] = useState(false)
   const [loading, setLoading] = useState(false)
   const [initialLoading, setInitialLoading] = useState(() => Boolean(readSession(AUTH_KEY)))
@@ -541,60 +288,187 @@ export default function App() {
   const authRef = useRef(auth)
   authRef.current = auth
 
-  const load = useCallback(async (currentAuth, { silent = false } = {}) => {
-    if (!currentAuth) return
-    if (!silent) setLoading(true)
-    try {
-      const response = await fetch('/api/status', {
-        headers: { Authorization: `Basic ${currentAuth.token}`, Accept: 'application/json' },
-        cache: 'no-store',
-      })
-      if (response.status === 401) {
-        writeSession(AUTH_KEY, null)
-        writeSession(SNAPSHOT_KEY, null)
-        setAuth(null)
-        setStatus(null)
-        setOffline(false)
-        setLastUpdated(null)
-        setLoginError('Sitzung abgelaufen – bitte erneut anmelden.')
-        return
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const data = await response.json()
-      setStatus(data)
-      setOffline(false)
-      setError('')
-      setLastUpdated(new Date())
-      writeSession(SNAPSHOT_KEY, { status: data, savedAt: Date.now() })
-    } catch {
-      const snapshot = readSession(SNAPSHOT_KEY)
-      if (snapshot && snapshot.status) {
-        setStatus(snapshot.status)
-        setOffline(true)
-        setError('')
-        setLastUpdated(new Date(snapshot.savedAt || Date.now()))
-      } else {
-        setError('Der Server ist nicht erreichbar. Läuft der Container und stimmt die Adresse?')
-      }
-    } finally {
-      setLoading(false)
-      setInitialLoading(false)
-    }
+  const expireSession = useCallback((message = 'Sitzung abgelaufen – bitte erneut anmelden.') => {
+    writeSession(AUTH_KEY, null)
+    writeSession(SNAPSHOT_KEY, null)
+    authRef.current = null
+    setAuth(null)
+    setStatus(null)
+    setSettings(null)
+    setCredentials(null)
+    setSettingsError('')
+    setCredsError('')
+    setView('overview')
+    setPortChange(null)
+    setOffline(false)
+    setLastUpdated(null)
+    setError('')
+    setLoginError(message)
   }, [])
+
+  const load = useCallback(
+    async (currentAuth, { silent = false } = {}) => {
+      if (!currentAuth) return
+      if (!silent) setLoading(true)
+      try {
+        const { response, data } = await requestWithAuth(currentAuth, '/api/status')
+        if (response.status === 401) {
+          expireSession()
+          return
+        }
+        if (!response.ok || !data) throw new Error(`HTTP ${response.status}`)
+        setStatus(data)
+        setOffline(false)
+        setError('')
+        setLastUpdated(new Date())
+        writeSession(SNAPSHOT_KEY, { status: data, savedAt: Date.now() })
+      } catch {
+        const snapshot = readSession(SNAPSHOT_KEY)
+        if (snapshot && snapshot.status) {
+          setStatus(snapshot.status)
+          setOffline(true)
+          setError('')
+          setLastUpdated(new Date(snapshot.savedAt || Date.now()))
+        } else {
+          setError('Der Server ist nicht erreichbar. Läuft der Container und stimmt die Adresse?')
+        }
+      } finally {
+        setLoading(false)
+        setInitialLoading(false)
+      }
+    },
+    [expireSession]
+  )
+
+  const loadSettings = useCallback(
+    async (currentAuth) => {
+      if (!currentAuth) return
+      try {
+        const { response, data } = await requestWithAuth(currentAuth, '/api/settings')
+        if (response.status === 401) {
+          expireSession()
+          return
+        }
+        if (!response.ok || !data?.settings) throw new Error(`HTTP ${response.status}`)
+        setSettings(data.settings)
+        setSettingsError('')
+      } catch {
+        setSettingsError('Einstellungen konnten nicht geladen werden. Bitte Verbindung prüfen und erneut versuchen.')
+      }
+    },
+    [expireSession]
+  )
+
+  const loadCredentials = useCallback(
+    async (currentAuth, { quiet = false } = {}) => {
+      if (!currentAuth) return
+      if (!quiet) setCredsLoading(true)
+      try {
+        const { response, data } = await requestWithAuth(currentAuth, '/api/credentials')
+        if (response.status === 401) {
+          expireSession()
+          return
+        }
+        if (!response.ok || !data?.credentials) throw new Error(`HTTP ${response.status}`)
+        setCredentials(data.credentials)
+        setCredsError('')
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('HTTP')) {
+          setCredsError('Zugangsdaten konnten nicht geladen werden. Läuft der Einstellungsdienst habackup-ctl?')
+        } else if (!quiet) {
+          setCredsError('Zugangsdaten konnten nicht geladen werden – der Server ist nicht erreichbar.')
+        }
+      } finally {
+        if (!quiet) setCredsLoading(false)
+      }
+    },
+    [expireSession]
+  )
 
   useEffect(() => {
     if (!auth) return undefined
     load(auth, { silent: true })
+    loadSettings(auth)
+    loadCredentials(auth)
     const timer = setInterval(() => {
-      if (!document.hidden) load(authRef.current, { silent: true })
+      if (!document.hidden && !portChange) load(authRef.current, { silent: true })
     }, REFRESH_MS)
-    const onOnline = () => load(authRef.current, { silent: true })
+    const onOnline = () => {
+      load(authRef.current, { silent: true })
+      loadSettings(authRef.current)
+    }
     window.addEventListener('online', onOnline)
     return () => {
       clearInterval(timer)
       window.removeEventListener('online', onOnline)
     }
-  }, [auth, load])
+  }, [auth, load, loadSettings, loadCredentials, portChange])
+
+  async function action(path, method, body) {
+    const currentAuth = authRef.current
+    if (!currentAuth) throw new Error('Nicht angemeldet.')
+    let result
+    try {
+      result = await requestWithAuth(currentAuth, path, { method, body })
+    } catch {
+      throw new Error('Server nicht erreichbar. Bitte Verbindung prüfen.')
+    }
+    const { response, data } = result
+    if (response.status === 401) {
+      expireSession()
+      throw new Error('Sitzung abgelaufen – bitte erneut anmelden.')
+    }
+    if (!response.ok) {
+      throw new Error((data && data.detail) || `Speichern fehlgeschlagen (HTTP ${response.status}).`)
+    }
+    return data || {}
+  }
+
+  async function handleSaveSamba(payload) {
+    const data = await action('/api/settings/samba', 'PUT', payload)
+    if (data.settings) setSettings(data.settings)
+    await Promise.all([load(authRef.current, { silent: true }), loadCredentials(authRef.current, { quiet: true })])
+    return data
+  }
+
+  async function handleSaveDashboard(payload) {
+    const data = await action('/api/settings/dashboard', 'PUT', payload)
+    const newUser = data.auth_user || payload.auth_user
+    const newPassword = payload.new_password || payload.current_password
+    const nextAuth = { user: newUser, token: encodeBasic(newUser, newPassword) }
+    authRef.current = nextAuth
+    writeSession(AUTH_KEY, nextAuth)
+    setAuth(nextAuth)
+    if (data.settings) setSettings(data.settings)
+    setCredentials(null)
+    await Promise.all([loadCredentials(nextAuth), load(nextAuth, { silent: true })])
+    return data
+  }
+
+  async function handleSaveLimits(payload) {
+    const data = await action('/api/settings/limits', 'PUT', payload)
+    if (data.settings) setSettings(data.settings)
+    await load(authRef.current, { silent: true })
+    return data
+  }
+
+  async function handleSavePort(payload) {
+    const data = await action('/api/settings/port', 'PUT', payload)
+    if (data.settings) setSettings(data.settings)
+    if (data.restart_scheduled) {
+      setPortChange({ port: data.port, restartIn: Number(data.restart_in) || 3 })
+    }
+    return data
+  }
+
+  async function handleRefresh() {
+    if (!authRef.current) return
+    await Promise.all([
+      load(authRef.current, { silent: false }),
+      loadSettings(authRef.current),
+      loadCredentials(authRef.current, { quiet: true }),
+    ])
+  }
 
   async function handleLogin(username, password) {
     setLoginError('')
@@ -614,12 +488,18 @@ export default function App() {
       const nextAuth = { user: username, token }
       writeSession(AUTH_KEY, nextAuth)
       writeSession(SNAPSHOT_KEY, { status: data, savedAt: Date.now() })
+      authRef.current = nextAuth
       setAuth(nextAuth)
       setStatus(data)
       setOffline(false)
       setError('')
+      setSettings(null)
+      setCredentials(null)
       setLastUpdated(new Date())
       setInitialLoading(false)
+      setView('overview')
+      loadSettings(nextAuth)
+      loadCredentials(nextAuth)
     } catch {
       setLoginError('Server nicht erreichbar. Bitte Verbindung und Adresse prüfen.')
     } finally {
@@ -630,8 +510,15 @@ export default function App() {
   function handleLogout() {
     writeSession(AUTH_KEY, null)
     writeSession(SNAPSHOT_KEY, null)
+    authRef.current = null
     setAuth(null)
     setStatus(null)
+    setSettings(null)
+    setCredentials(null)
+    setSettingsError('')
+    setCredsError('')
+    setView('overview')
+    setPortChange(null)
     setOffline(false)
     setError('')
     setLastUpdated(null)
@@ -650,15 +537,58 @@ export default function App() {
   }
 
   return (
-    <Dashboard
-      auth={auth}
-      status={status}
-      offline={offline}
-      lastUpdated={lastUpdated}
-      loading={loading}
-      error={error}
-      onRefresh={() => load(auth, { silent: false })}
-      onLogout={handleLogout}
-    />
+    <div className="app-shell">
+      <TopBar view={view} onNavigate={setView} onRefresh={handleRefresh} refreshing={loading} onLogout={handleLogout} />
+      <main className="container main-content">
+        {offline && (
+          <div className="banner warn" role="status" data-testid="offline-banner">
+            <Icon name="wifiOff" size={18} />
+            <span>
+              Keine Verbindung zum Server – angezeigt wird der letzte bekannte Stand{lastUpdated ? ` von ${formatClock(lastUpdated)}` : ''}.
+            </span>
+          </div>
+        )}
+        {error && !offline && (
+          <div className="banner error" role="alert">
+            <Icon name="alert" size={18} />
+            <span>{error}</span>
+          </div>
+        )}
+        {view === 'settings' ? (
+          <SettingsView
+            settings={settings}
+            loadError={settingsError}
+            onReload={() => loadSettings(authRef.current)}
+            onSaveSamba={handleSaveSamba}
+            onSaveDashboard={handleSaveDashboard}
+            onSaveLimits={handleSaveLimits}
+            onSavePort={handleSavePort}
+          />
+        ) : (
+          <Overview
+            status={status}
+            credentials={credentials}
+            credsLoading={credsLoading}
+            credsError={credsError}
+            onReloadCreds={() => loadCredentials(authRef.current)}
+            onOpenSettings={() => setView('settings')}
+          />
+        )}
+      </main>
+      <footer className="footer">
+        <div className="container footer-inner">
+          <span>
+            HA Backup Server v{status.version} · {status.hostname} · angemeldet als <strong>{auth.user}</strong>
+          </span>
+          <span className="footer-meta">
+            Zuletzt aktualisiert: {formatClock(lastUpdated)}
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
+              Projekt auf GitHub <Icon name="external" size={13} />
+            </a>
+          </span>
+        </div>
+      </footer>
+      {portChange && <PortRestartOverlay port={portChange.port} restartIn={portChange.restartIn} />}
+    </div>
   )
 }

@@ -44,6 +44,13 @@ class Settings:
     app_version: str = VERSION
 
 
+def _unquote(value: str | None) -> str:
+    text = str(value or "")
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    return text
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     """Liest die Einstellungen aus der Umgebung (oder einem übergebenen Mapping)."""
     source = os.environ if env is None else env
@@ -54,14 +61,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         max_backups = 200
     return Settings(
         port=max(1, min(65535, _int(source.get("HB_PORT"), 8080))),
-        data_dir=Path(source.get("HB_DATA_DIR", "/srv/ha-backup") or "/srv/ha-backup"),
-        share_name=source.get("HB_SHARE_NAME", "habackup") or "habackup",
-        smb_user=source.get("HB_SMB_USER", "habackup") or "habackup",
-        allow=source.get("HB_ALLOW", "") or "",
-        auth_user=source.get("HB_AUTH_USER", "admin") or "admin",
-        auth_password_hash=source.get("HB_AUTH_PASSWORD_HASH", "") or "",
-        frontend_dist=Path(source.get("HB_FRONTEND_DIST", DEFAULT_FRONTEND_DIST) or DEFAULT_FRONTEND_DIST),
-        server_ip=source.get("HB_SERVER_IP", "") or "",
+        data_dir=Path(_unquote(source.get("HB_DATA_DIR", "/srv/ha-backup")) or "/srv/ha-backup"),
+        share_name=_unquote(source.get("HB_SHARE_NAME", "habackup")) or "habackup",
+        smb_user=_unquote(source.get("HB_SMB_USER", "habackup")) or "habackup",
+        allow=_unquote(source.get("HB_ALLOW", "")),
+        auth_user=_unquote(source.get("HB_AUTH_USER", "admin")) or "admin",
+        auth_password_hash=_unquote(source.get("HB_AUTH_PASSWORD_HASH", "")),
+        frontend_dist=Path(_unquote(source.get("HB_FRONTEND_DIST", DEFAULT_FRONTEND_DIST)) or DEFAULT_FRONTEND_DIST),
+        server_ip=_unquote(source.get("HB_SERVER_IP", "")),
         warn_hours=warn_hours,
         error_hours=error_hours,
         max_backups=max_backups,

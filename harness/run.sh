@@ -391,6 +391,7 @@ expect_contains "help zeigt --auth-password" "$LAST_OUT" "--auth-password"
 expect_contains "help zeigt --non-interactive" "$LAST_OUT" "--non-interactive"
 expect_contains "help zeigt --update" "$LAST_OUT" "--update"
 expect_contains "help zeigt HA-Schritt" "$LAST_OUT" "Speicher hinzufügen"
+expect_contains "help zeigt UI-Einstellungen" "$LAST_OUT" "Dashboard"
 
 # 2) --print-inner: Substitutionen, Syntax, minimaler PATH
 run_case "print-inner" 0 bash "$UNDER_TEST" --print-inner
@@ -409,6 +410,11 @@ expect_contains "inner nutzt Samba-Template-Platzhalter" "$LAST_OUT" '__HB_SHARE
 expect_contains "inner klont Repo" "$LAST_OUT" 'HatchetMan111/HomeAssistantBackupServer'
 expect_contains "inner startet smbd" "$LAST_OUT" 'systemctl restart smbd'
 expect_contains "inner startet Dashboard" "$LAST_OUT" 'systemctl restart "$SERVICE_NAME"'
+expect_contains "inner installiert Einstellungsdienst" "$LAST_OUT" 'habackup-ctl'
+expect_contains "inner nutzt festen Dienstbenutzer" "$LAST_OUT" 'SERVICE_USER="habackup"'
+expect_contains "inner Template mit Dienstbenutzer" "$LAST_OUT" '__HB_SERVICE_USER__'
+expect_contains "inner wartet auf Helfer-Socket" "$LAST_OUT" '/run/habackup/ctl.sock'
+expect_contains "inner installiert Helfer-Unit" "$LAST_OUT" 'deploy/habackup-ctl.service'
 run_case "print-inner mit Env-Overrides" 0 env REPO_URL=https://example.test/repo REPO_BRANCH=dev bash "$UNDER_TEST" --print-inner
 expect_contains "Override REPO_URL" "$LAST_OUT" 'REPO_URL="https://example.test/repo"'
 expect_contains "Override REPO_BRANCH" "$LAST_OUT" 'REPO_BRANCH="dev"'
@@ -466,16 +472,19 @@ expect_contains "Template 13" "$LAST_OUT" "local:vztmpl/debian-13-standard_13.6-
 expect_contains "Daten-Mount ok" "$LAST_OUT" "Daten-Mount /srv/ha-backup ist eingebunden"
 expect_contains "Web aktiv" "$LAST_OUT" "Service habackup-web ist aktiv"
 expect_contains "Samba aktiv" "$LAST_OUT" "Samba (smbd) ist aktiv"
+expect_contains "Einstellungsdienst aktiv" "$LAST_OUT" "Einstellungsdienst habackup-ctl ist aktiv (Unix-Socket bereit)"
 expect_contains "Health ok" "$LAST_OUT" "Healthcheck: http://10.120.1.99:8080/health = 200"
 expect_contains "UI erreichbar" "$LAST_OUT" "Web-UI, Manifest und Service Worker erreichbar"
 expect_contains "API 401" "$LAST_OUT" "API ohne Anmeldung gesperrt (HTTP 401)"
 expect_contains "API 200" "$LAST_OUT" "API mit Anmeldung erreichbar (HTTP 200)"
 expect_contains "Summary URL" "$LAST_OUT" "http://10.120.1.99:8080/"
 expect_contains "Summary Share" "$LAST_OUT" '\\10.120.1.99\habackup'
-expect_contains "Summary SMB-PW" "$LAST_OUT" "Benutzer habackup / Passwort SMBPass123"
-expect_contains "Summary Dashboard-PW" "$LAST_OUT" "Benutzer admin / Passwort AuthPass123"
-expect_contains "Summary Root-PW" "$LAST_OUT" "Root-PW   : RootPass123"
-expect_contains "Summary Version" "$LAST_OUT" "Version   : 1.0.0 (Installer v1.0.0)"
+expect_contains "Summary SMB-User" "$LAST_OUT" "SMB-Benutzer        : habackup"
+expect_contains "Summary SMB-PW" "$LAST_OUT" "SMB-Passwort        : SMBPass123"
+expect_contains "Summary Dashboard-User" "$LAST_OUT" "Dashboard-Benutzer  : admin"
+expect_contains "Summary Dashboard-PW" "$LAST_OUT" "Dashboard-Passwort  : AuthPass123"
+expect_contains "Summary Root-PW" "$LAST_OUT" "Root-Passwort (CT)  : RootPass123"
+expect_contains "Summary Version" "$LAST_OUT" "Version   : 1.0.0 (Installer v1.1.0)"
 expect_contains "Summary rootfs" "$LAST_OUT" "Rootfs    : local-lvm:vm-150-disk-0,size=4G"
 expect_contains "Summary Daten" "$LAST_OUT" "Daten     : local-lvm:32,mp=/srv/ha-backup"
 expect_contains "Summary Update RAW_URL" "$LAST_OUT" "$RAW_URL"
@@ -509,9 +518,9 @@ smb_pw=$(grep -E '^SMB_PASSWORD=' "$STATE/ct-151-creds" | cut -d= -f2-)
 auth_pw=$(grep -E '^DASHBOARD_PASSWORD=' "$STATE/ct-151-creds" | cut -d= -f2-)
 CHECKS=$((CHECKS + 1)); [[ "$smb_pw" =~ ^[0-9a-f]{20}$ ]] && echo "PASS: SMB-Passwort 20 Hex" || { echo "FAIL: SMB-Passwort nicht 20 Hex ($smb_pw)"; FAILED=$((FAILED + 1)); }
 CHECKS=$((CHECKS + 1)); [[ "$auth_pw" =~ ^[0-9a-f]{20}$ ]] && echo "PASS: Dashboard-Passwort 20 Hex" || { echo "FAIL: Dashboard-Passwort nicht 20 Hex"; FAILED=$((FAILED + 1)); }
-expect_contains "Summary zeigt generiertes SMB-PW" "$LAST_OUT" "Benutzer habackup / Passwort ${smb_pw}"
-expect_contains "Summary zeigt generiertes Dashboard-PW" "$LAST_OUT" "Benutzer admin / Passwort ${auth_pw}"
-expect_contains "Summary zeigt Root-PW" "$LAST_OUT" "Root-PW   : RootPass123"
+expect_contains "Summary zeigt generiertes SMB-PW" "$LAST_OUT" "SMB-Passwort        : ${smb_pw}"
+expect_contains "Summary zeigt generiertes Dashboard-PW" "$LAST_OUT" "Dashboard-Passwort  : ${auth_pw}"
+expect_contains "Summary zeigt Root-PW" "$LAST_OUT" "Root-Passwort (CT)  : RootPass123"
 
 # 6) Storage-Fallback (host-Modus) + Bytes-Format + Voll/Datafull
 reset_state
@@ -625,7 +634,8 @@ smbconf_before=$(cat "$STATE/ct-180-smbconf-hash")
 run_case "Update ohne Flags erhält alles" 0 env CTID=180 bash "$UNDER_TEST" --update
 expect_contains "Update ok" "$LAST_OUT" "Update abgeschlossen"
 expect_contains "Update Hashes gleich" "$LAST_OUT" "Samba-Konfiguration und Zugangsdaten unverändert"
-expect_contains "Update Summary PW unverändert" "$LAST_OUT" "Benutzer habackup / Passwort unverändert"
+expect_contains "Update Summary SMB-PW erhalten" "$LAST_OUT" "SMB-Passwort        : SMBPass123"
+expect_contains "Update Summary Dashboard-PW erhalten" "$LAST_OUT" "Dashboard-Passwort  : AuthPass123"
 expect_contains "Update setup FRESH=0" "$(tail -n 1 "$STATE/setup.log" 2>/dev/null || true)" "FRESH=0 PORT=8080 SHARE=habackup SMB_USER=habackup AUTH_USER=admin"
 expect_contains "Update setup keine neuen PW" "$(tail -n 1 "$STATE/setup.log" 2>/dev/null || true)" "SMB_PASSWORD_SET=no AUTH_PASSWORD_SET=no"
 CHECKS=$((CHECKS + 1)); [[ "$(sha256sum "$STATE/ct-180-creds" | cut -d' ' -f1)" == "$creds_before" ]] && echo "PASS: Credentials-Datei unverändert" || { echo "FAIL: Credentials verändert"; FAILED=$((FAILED + 1)); }
@@ -643,15 +653,15 @@ expect_contains "Status Port 9090" "$LAST_OUT" "Dashboard : http://10.120.1.99:9
 expect_contains "Status Health 200" "$LAST_OUT" "Health    : 200 -> http://10.120.1.99:9090/health"
 
 run_case "Update mit neuem SMB-Passwort" 0 env CTID=180 bash "$UNDER_TEST" --update --smb-password 'NewSMB456'
-expect_contains "SMB-PW neu in Summary" "$LAST_OUT" "Benutzer habackup / Passwort NewSMB456 (neu)"
-expect_contains "Auth-PW unverändert in Summary" "$LAST_OUT" "Benutzer admin / Passwort unverändert"
+expect_contains "SMB-PW neu in Summary" "$LAST_OUT" "SMB-Passwort        : NewSMB456"
+expect_contains "Auth-PW unverändert in Summary" "$LAST_OUT" "Dashboard-Passwort  : AuthPass123"
 expect_contains "Setup neues SMB-PW" "$(tail -n 1 "$STATE/setup.log" 2>/dev/null || true)" "SMB_PASSWORD_SET=yes AUTH_PASSWORD_SET=no"
 expect_contains "Credentials-Hash geändert" "$LAST_OUT" "Konfiguration aktualisiert"
 expect_contains "SMB-PW im State neu" "$(grep -E '^SMB_PASSWORD=' "$STATE/ct-180-creds" | cut -d= -f2-)" "NewSMB456"
 
 run_case "Update mit neuem Auth-Passwort" 0 env CTID=180 bash "$UNDER_TEST" --update --auth-password 'NewAuth456'
-expect_contains "Auth-PW neu in Summary" "$LAST_OUT" "Benutzer admin / Passwort NewAuth456 (neu)"
-expect_contains "SMB-PW unverändert" "$LAST_OUT" "Benutzer habackup / Passwort unverändert"
+expect_contains "Auth-PW neu in Summary" "$LAST_OUT" "Dashboard-Passwort  : NewAuth456"
+expect_contains "SMB-PW unverändert" "$LAST_OUT" "SMB-Passwort        : NewSMB456"
 expect_contains "Setup neues Auth-PW" "$(tail -n 1 "$STATE/setup.log" 2>/dev/null || true)" "SMB_PASSWORD_SET=no AUTH_PASSWORD_SET=yes"
 
 run_case "Update mit neuem Share-Namen" 0 env CTID=180 bash "$UNDER_TEST" --update --share newshare
@@ -662,7 +672,8 @@ expect_contains "smb.conf-Hash geändert" "$LAST_OUT" "Konfiguration aktualisier
 run_case "Update SMB-Benutzer ohne Passwort" 1 env CTID=180 bash "$UNDER_TEST" --update --smb-user neueruser
 expect_contains "SMB-User-Fehler" "$LAST_OUT" "bitte zusätzlich --smb-password angeben"
 run_case "Update SMB-Benutzer mit Passwort" 0 env CTID=180 bash "$UNDER_TEST" --update --smb-user neueruser --smb-password 'NeuPass789'
-expect_contains "SMB-User in Summary" "$LAST_OUT" "Benutzer neueruser / Passwort NeuPass789 (neu)"
+expect_contains "SMB-User in Summary" "$LAST_OUT" "SMB-Benutzer        : neueruser"
+expect_contains "SMB-PW bei neuem User in Summary" "$LAST_OUT" "SMB-Passwort        : NeuPass789"
 expect_contains "SMB-User in setup.log" "$(tail -n 1 "$STATE/setup.log" 2>/dev/null || true)" "SMB_USER=neueruser"
 
 run_case "Update mit HA-IP" 0 env CTID=180 bash "$UNDER_TEST" --update --ha-ip 192.168.2.10
@@ -680,7 +691,7 @@ expect_contains "Update fehlender CT" "$LAST_OUT" "existiert nicht"
 run_case "Status laufend" 0 env CTID=180 bash "$UNDER_TEST" --status
 expect_contains "Status running" "$LAST_OUT" "Zustand   : running"
 expect_contains "Status Dienste" "$LAST_OUT" "Dienste   : habackup-web=active, smbd=active"
-expect_contains "Status Version" "$LAST_OUT" "Version   : 1.0.0 (Installer v1.0.0)"
+expect_contains "Status Version" "$LAST_OUT" "Version   : 1.0.0 (Installer v1.1.0)"
 expect_contains "Status IP" "$LAST_OUT" "IP        : 10.120.1.99"
 expect_contains "Status Freigabe" "$LAST_OUT" 'Freigabe  : \\10.120.1.99\newshare (Benutzer neueruser)'
 expect_contains "Status Backups" "$LAST_OUT" "Backups   : 3 Dateien, 12M, neuestes: 2026-12-27 15:00 backup.tar"

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Playwright-UI-Check für das HA-Backup-Server-Dashboard.
 
-Prüft Login, Dashboard-Inhalte, Überläufe (Mobile 320–430 px, Desktop 1024–1920 px),
-Touch-Ziele, Input-Schriftgrößen, PWA-Bausteine, Service Worker und Offline-Verhalten
+Prüft Login, Dashboard-Inhalte, Zugangsdaten-Karte, Einstellungsbereich,
+Überläufe (Mobile 320–430 px, Tablet 768 px, Desktop 1024–1920 px), Touch-Ziele,
+Input-Schriftgrößen, PWA-Bausteine, Service Worker und Offline-Verhalten
 (über localhost/127.0.0.1) und erzeugt Screenshots.
 
 Aufruf:
   python3 harness/ui_check.py --url http://127.0.0.1:8099 --user admin --password '…'
   python3 harness/ui_check.py --url http://localhost:18080 --user admin --password '…' \
-      --screenshots-dir docs
+      --screenshots-dir docs --expect-ip 10.120.1.145
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -32,7 +34,7 @@ OVERFLOW_JS = """
   const scrollX = window.scrollX;
   window.scrollTo(0, 0);
   const bad = [];
-  const els = document.querySelectorAll('button, input, select, textarea, a, h1, h2, h3, p, code, .card, .chip, .backup-item, .share-value, .banner, .status-age, .big-number');
+  const els = document.querySelectorAll('button, input, select, textarea, a, h1, h2, h3, p, code, dl, dt, dd, .card, .chip, .backup-item, .share-value, .banner, .status-age, .big-number, .tab, .tabs, .cred-block, .cred-row, .cred-value, .settings-card, .settings-layout, .page-head, .form-grid, .info-list, .alert, .alert-body, .confirm-box, .overlay-card');
   for (const el of els) {
     const style = getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden') continue;
@@ -122,10 +124,20 @@ def check_overflow(page, width: int, label: str, c: Checker) -> None:
     c.expect(f"{label} {width}px: kein horizontales Scrollen", not problems, "; ".join(problems))
 
 
+def check_controls(page, width: int, label: str, c: Checker) -> None:
+    page.set_viewport_size({"width": width, "height": 844})
+    page.wait_for_timeout(140)
+    ctrl = page.evaluate(CONTROLS_JS)
+    c.expect(f"{label} {width}px: Inputs ≥ 16px", not ctrl["inputsBad"], json.dumps(ctrl["inputsBad"]))
+    c.expect(f"{label} {width}px: Touch-Ziele ≥ 40px", not ctrl["buttonsSmall"], json.dumps(ctrl["buttonsSmall"]))
+
+
 def run(args: argparse.Namespace) -> int:
     c = Checker(args.url, args.user, args.password, Path(args.screenshots_dir) if args.screenshots_dir else None)
     base = c.url
     is_secure_context = base.startswith("https://") or "localhost" in base or "127.0.0.1" in base
+    parsed_url = urlparse(base)
+    expected_port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -167,13 +179,13 @@ def run(args: argparse.Namespace) -> int:
         page.fill("#login-password", c.password)
         page.click('[data-testid="login-submit"]')
         page.wait_for_selector('[data-testid="status-card"]', timeout=12000)
+        page.wait_for_selector('[data-testid="cred-dashboard-user"]', timeout=12000)
         page.wait_for_timeout(350)
         c.expect("Dashboard nach Login sichtbar", page.locator('[data-testid="status-card"]').is_visible())
         badge = page.inner_text('[data-testid="health-badge"]').strip()
         c.ok(f"Health-Badge: {badge}")
         age_text = page.inner_text('[data-testid="status-age"]').strip()
         c.expect("Alter des letzten Backups angezeigt", "vor" in age_text or "gerade" in age_text, age_text)
-        body_text = page.inner_text("body")
         share_text = page.locator('[data-testid="share-card"]').inner_text()
         c.expect("Share-Karte: Samba läuft", "Samba läuft" in share_text, share_text[:100])
         if args.expect_ip:
@@ -184,20 +196,87 @@ def run(args: argparse.Namespace) -> int:
         c.expect("Backup-Liste enthält Einträge", backup_items >= 1, f"{backup_items} Einträge")
         c.expect("Keine JS-Page-Errors", not c.page_errors, "; ".join(c.page_errors[:3]))
 
-        # ── Überläufe / Darstellung über alle Breiten ─────────────────────
+        # ── Zugangsdaten-Karte ────────────────────────────────────────────
+        cred_card = page.locator('[data-testid="credentials-card"]')
+        c.expect("Zugangsdaten-Karte sichtbar", cred_card.is_visible())
+        c.expect("Zugangsdaten: Dashboard-Benutzer", page.inner_text('[data-testid="cred-dashboard-user"]').strip() == c.user, page.inner_text('[data-testid="cred-dashboard-user"]'))
+        c.expect("Zugangsdaten: Dashboard-URL", page.inner_text('[data-testid="cred-dashboard-url"]').strip().startswith("http"), page.inner_text('[data-testid="cred-dashboard-url"]'))
+        c.expect("Zugangsdaten: SMB-Benutzer sichtbar", bool(page.inner_text('[data-testid="cred-smb-user"]').strip()), page.inner_text('[data-testid="cred-smb-user"]'))
+        c.expect("Zugangsdaten: SMB-Freigabe sichtbar", bool(page.inner_text('[data-testid="cred-smb-share"]').strip()), page.inner_text('[data-testid="cred-smb-share"]'))
+        dash_mask = page.inner_text('[data-testid="dashboard-password"]')
+        smb_mask = page.inner_text('[data-testid="smb-password"]')
+        c.expect("Passwörter initial maskiert", "•" in dash_mask and "•" in smb_mask, f"{dash_mask!r} / {smb_mask!r}")
+        page.click('[data-testid="toggle-dashboard-password"]')
+        dash_plain = page.inner_text('[data-testid="dashboard-password"]')
+        c.expect("Dashboard-Passwort einblendbar", dash_plain == c.password, dash_plain)
+        page.click('[data-testid="toggle-smb-password"]')
+        smb_plain = page.inner_text('[data-testid="smb-password"]')
+        c.expect("SMB-Passwort einblendbar", "•" not in smb_plain and len(smb_plain.strip()) >= 4, smb_plain)
+        page.click('[data-testid="toggle-dashboard-password"]')
+        page.click('[data-testid="toggle-smb-password"]')
+        c.expect("SMB-Passwort wieder maskiert", "•" in page.inner_text('[data-testid="smb-password"]'))
+        guide_text = page.locator('[data-testid="setup-guide"]').inner_text()
+        c.expect("Einrichtungshilfe ohne Klartext-Passwort", smb_plain.strip() not in guide_text, "Passwort steht im Guide")
+        c.expect("Einrichtungshilfe bietet Passwort-Kopieren", page.locator('[data-testid="setup-guide"] button[aria-label="SMB-Passwort kopieren"]').count() >= 1)
+        expected_share = page.inner_text('[data-testid="cred-smb-share"]').strip()
+        expected_smb_user = page.inner_text('[data-testid="cred-smb-user"]').strip()
+
+        # ── Überläufe / Darstellung Dashboard ─────────────────────────────
         all_widths = MOBILE_WIDTHS + TABLET_WIDTHS + DESKTOP_WIDTHS
         for w in all_widths:
             check_overflow(page, w, "Dashboard", c)
-        for w in MOBILE_WIDTHS:
-            page.set_viewport_size({"width": w, "height": 844})
-            page.wait_for_timeout(120)
-            ctrl = page.evaluate(CONTROLS_JS)
-            if w in (320, 390):
-                c.expect(f"Dashboard {w}px: Touch-Ziele ≥ 40px", not ctrl["buttonsSmall"], json.dumps(ctrl["buttonsSmall"]))
+        for w in (320, 390):
+            check_controls(page, w, "Dashboard", c)
 
-        # Fokus-Sichtbarkeit (Desktop)
+        # ── Einstellungen ─────────────────────────────────────────────────
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.click('[data-testid="nav-settings"]')
+        page.wait_for_selector('[data-testid="settings-view"]', timeout=8000)
+        page.wait_for_timeout(200)
+        for card in ("settings-samba", "settings-dashboard", "settings-limits", "settings-port", "settings-info"):
+            c.expect(f"Einstellungen: {card} sichtbar", page.locator(f'[data-testid="{card}"]').is_visible())
+        c.expect("Einstellungen: Share vorbefüllt", page.input_value('[data-testid="set-share"]').strip() == expected_share, f"{page.input_value('[data-testid=\"set-share\"]')} != {expected_share}")
+        c.expect("Einstellungen: SMB-Benutzer vorbefüllt", page.input_value('[data-testid="set-smb-user"]').strip() == expected_smb_user, page.input_value('[data-testid="set-smb-user"]'))
+        c.expect("Einstellungen: Allowlist enthält Loopback", "127.0.0.1" in page.input_value('[data-testid="set-allow"]'))
+        c.expect("Einstellungen: Auth-Benutzer vorbefüllt", page.input_value('[data-testid="set-auth-user"]').strip() == c.user)
+        c.expect("Einstellungen: Port vorbefüllt", page.input_value('[data-testid="set-port"]').strip() == str(expected_port), page.input_value('[data-testid="set-port"]'))
+        for w in all_widths:
+            check_overflow(page, w, "Einstellungen", c)
+        for w in (320, 390):
+            check_controls(page, w, "Einstellungen", c)
+
+        # Client-Validierung (keine Änderung): ungültige Allowlist
         page.set_viewport_size({"width": 1280, "height": 900})
-        page.wait_for_timeout(120)
+        page.fill('[data-testid="set-allow"]', "ungültig")
+        page.click('[data-testid="save-samba"]')
+        page.wait_for_selector('[data-testid="samba-feedback"]', timeout=5000)
+        rss_text = page.inner_text('[data-testid="samba-feedback"]')
+        c.expect("Samba-Validierung: ungültige IP/CIDR", "IP/CIDR" in rss_text, rss_text)
+        page.fill('[data-testid="set-allow"]', "127.0.0.1 192.168.178.0/24")
+
+        # Client-Validierung (keine Änderung): zu kleiner Port
+        orig_port = page.input_value('[data-testid="set-port"]')
+        page.fill('[data-testid="set-port"]', "80")
+        page.click('[data-testid="save-port"]')
+        page.wait_for_selector('[data-testid="port-feedback"]', timeout=5000)
+        port_text = page.inner_text('[data-testid="port-feedback"]')
+        c.expect("Port-Validierung: 1024–65535", "1024" in port_text, port_text)
+        page.fill('[data-testid="set-port"]', orig_port)
+
+        # Limits speichern (idempotent: gleiche Werte) → Helferdienst-Kette
+        warn_val = page.input_value('[data-testid="set-warn-hours"]')
+        error_val = page.input_value('[data-testid="set-error-hours"]')
+        page.click('[data-testid="save-limits"]')
+        page.wait_for_selector('[data-testid="limits-feedback"]', timeout=12000)
+        limits_text = page.inner_text('[data-testid="limits-feedback"]')
+        c.expect("Limits speichern über UI + Helferdienst", "gespeichert" in limits_text.lower(), limits_text)
+        c.expect("Limits unverändert", page.input_value('[data-testid="set-warn-hours"]') == warn_val and page.input_value('[data-testid="set-error-hours"]') == error_val)
+
+        # Fokus-Sichtbarkeit (Desktop, Übersicht)
+        page.click('[data-testid="nav-overview"]')
+        page.wait_for_selector('[data-testid="status-card"]', timeout=8000)
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.wait_for_timeout(160)
         page.keyboard.press("Tab")
         focus_info = page.evaluate(
             """() => { const a = document.activeElement; const s = getComputedStyle(a); return {tag: a.tagName, visible: a.matches(':focus-visible'), outlineWidth: s.outlineWidth, outlineStyle: s.outlineStyle}; }"""
@@ -212,12 +291,19 @@ def run(args: argparse.Namespace) -> int:
         if c.screenshots_dir:
             c.screenshots_dir.mkdir(parents=True, exist_ok=True)
             page.set_viewport_size({"width": 1440, "height": 900})
-            page.wait_for_timeout(250)
+            page.wait_for_timeout(300)
             page.screenshot(path=str(c.screenshots_dir / "preview.png"))
             page.set_viewport_size({"width": 390, "height": 844})
-            page.wait_for_timeout(250)
+            page.wait_for_timeout(300)
             page.screenshot(path=str(c.screenshots_dir / "preview-mobile.png"))
-            c.ok(f"Screenshots gespeichert: {c.screenshots_dir}/preview.png + preview-mobile.png")
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.click('[data-testid="nav-settings"]')
+            page.wait_for_selector('[data-testid="settings-view"]', timeout=8000)
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(c.screenshots_dir / "preview-settings.png"), full_page=True)
+            page.click('[data-testid="nav-overview"]')
+            page.wait_for_selector('[data-testid="status-card"]', timeout=8000)
+            c.ok(f"Screenshots gespeichert: {c.screenshots_dir}/preview.png, preview-mobile.png, preview-settings.png")
 
         # ── PWA-Bausteine ─────────────────────────────────────────────────
         pwa = page.evaluate(

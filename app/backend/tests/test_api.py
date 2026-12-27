@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from habackup import VERSION as APP_VERSION
 from habackup.auth import encode_basic_auth
 from habackup.main import create_app
 
@@ -15,7 +16,7 @@ def test_health_is_public(make_settings):
     client = TestClient(create_app(make_settings()))
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "app": "habackup", "version": "1.0.0"}
+    assert response.json() == {"status": "ok", "app": "habackup", "version": APP_VERSION}
     assert response.headers["x-content-type-options"] == "nosniff"
     assert "default-src 'self'" in response.headers["content-security-policy"]
 

@@ -2,8 +2,8 @@
  * Cacht ausschließlich die App-Shell und statische Assets. /api/* und /health
  * werden nie abgefangen oder gecacht – das Dashboard zeigt offline den letzten
  * Stand aus der Session (sessionStorage) bzw. einen klaren Offline-Hinweis. */
-const SW_VERSION = '7c6f38a65bb0'
-const PRECACHE = ["/assets/index-C2QwYRok.css","/assets/index-sORikBlD.js","/favicon.svg","/icons/apple-touch-icon-180.png","/icons/favicon-32.png","/icons/icon-192.png","/icons/icon-512.png","/icons/icon-maskable-512.png","/index.html","/manifest.webmanifest"]
+const SW_VERSION = '6a01dc3513fd'
+const PRECACHE = ["/assets/index-C_ASqFVA.css","/assets/index-D_uApu5w.js","/favicon.svg","/icons/apple-touch-icon-180.png","/icons/favicon-32.png","/icons/icon-192.png","/icons/icon-512.png","/icons/icon-maskable-512.png","/index.html","/manifest.webmanifest"]
 const CACHE_NAME = `habackup-shell-${SW_VERSION}`
 const PREFIX = 'habackup-shell-'
 

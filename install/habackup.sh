@@ -30,7 +30,7 @@ APP_NAME="HA Backup Server"
 APP_SLUG="habackup"
 SERVICE_NAME="habackup-web"
 SMB_SERVICE="smbd"
-INSTALLER_VERSION="1.0.0"
+INSTALLER_VERSION="1.1.0"
 
 # Env-Vorgaben erkennen, bevor Defaults gesetzt werden (für Update-Erhalt).
 ENV_PORT="${PORT:-}"
@@ -160,10 +160,10 @@ Optionen:
                          (kein PVE-Datenvolumen; USB-Platte/NAS vorher mounten)
   --ha-ip <IP/CIDR>      nur diese HA-IP/CIDR darf auf Samba zugreifen
                          (Default: gesamtes /24-Subnetz des Containers)
-  --share <Name>         SMB-Freigabename (Default: ${SHARE_NAME})
-  --smb-user <Name>      SMB-Benutzer (Default: ${SMB_USER})
+  --share <Name>         SMB-Freigabename (Default: ${SHARE_NAME}; später im Dashboard änderbar)
+  --smb-user <Name>      SMB-Benutzer (Default: ${SMB_USER}; später im Dashboard änderbar)
   --smb-password <PW>    SMB-Passwort (Default: automatisch generiert; 4–128 Zeichen)
-  --port <Port>          Dashboard-Port (Default: ${APP_PORT}, Env PORT)
+  --port <Port>          Dashboard-Port (Default: ${APP_PORT}, Env PORT; später änderbar)
   --auth-user <Name>     Dashboard-Benutzer (Default: ${AUTH_USER})
   --auth-password <PW>   Dashboard-Passwort (Default: automatisch generiert)
   --cores <N>            vCPU-Kerne (Default: ${DEFAULT_CPU})
@@ -194,7 +194,12 @@ Was der Installer macht:
   Template prüfen/laden → Storage/Platz prüfen (Rootfs + Datenvolumen) →
   unprivilegierter LXC (onboot=1) mit separatem Daten-Mount → Debian-Pakete,
   Samba-User/Config, Python-venv (FastAPI/uvicorn), vorgebautes React-Frontend
-  → systemd-Services → SMB-Selbsttest → Healthcheck → Zusammenfassung.
+  → systemd-Services inkl. Einstellungsdienst (habackup-ctl) → SMB-Selbsttest →
+  Healthcheck → Zusammenfassung mit Benutzer + Passwort am Ende.
+
+Alles Weitere im Dashboard (Port ${APP_PORT}) unter „Einstellungen“:
+  Samba-Freigabe, SMB-Benutzer/Passwort, erlaubte HA-IPs, Dashboard-Zugang,
+  Ampelschwellen und Dashboard-Port – ohne SSH.
 
 Home Assistant danach:
   Einstellungen → System → Speicher → Speicher hinzufügen
@@ -891,6 +896,8 @@ APP_DIR="@APP_DIR@"
 APP_SLUG="@APP_SLUG@"
 APP_NAME="@APP_NAME@"
 SERVICE_NAME="@SERVICE_NAME@"
+SERVICE_USER="habackup"
+HELPER_SERVICE="habackup-ctl"
 REPO_URL="@REPO_URL@"
 REPO_BRANCH="@REPO_BRANCH@"
 DATA_DIR="@DATA_DIR@"
@@ -935,22 +942,32 @@ log "Zeitzone setzen (Europe/Berlin)"
 timedatectl set-timezone Europe/Berlin 2>/dev/null || ln -sf /usr/share/zoneinfo/Europe/Berlin /etc/localtime || true
 
 log "Dienstbenutzer und Datenverzeichnis einrichten"
-if ! getent group "$SMB_USER" >/dev/null 2>&1; then
-  groupadd --system "$SMB_USER"
+# Fester Dienstbenutzer (systemd-Unit, Dateirechte, Samba-force-user). Der
+# SMB-Login-Benutzer kann davon abweichen und wird nur für Samba angelegt.
+if ! getent group "$SERVICE_USER" >/dev/null 2>&1; then
+  groupadd --system "$SERVICE_USER"
 fi
-if ! id -u "$SMB_USER" >/dev/null 2>&1; then
-  useradd --system --gid "$SMB_USER" --home-dir "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin "$SMB_USER"
+if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
+  useradd --system --gid "$SERVICE_USER" --home-dir "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
+fi
+if [[ "$SMB_USER" != "$SERVICE_USER" ]]; then
+  if ! getent group "$SMB_USER" >/dev/null 2>&1; then
+    groupadd --system "$SMB_USER"
+  fi
+  if ! id -u "$SMB_USER" >/dev/null 2>&1; then
+    useradd --system --gid "$SMB_USER" --home-dir "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin "$SMB_USER"
+  fi
 fi
 mkdir -p "$DATA_DIR"
 # Bei neu formatierten Proxmox-Volumes liegt ein lost+found (Host-root → im
 # unprivilegierten Container nobody) im Mountpunkt; rekursives chown bricht
 # daran ab. Daher den Mountpunkt selbst chownen und alle übrigen Einträge
 # einzeln – lost+found ausgenommen (wird im Samba-Share zusätzlich versteckt).
-if ! chown "$SMB_USER:$SMB_USER" "$DATA_DIR"; then
+if ! chown "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"; then
   echo "[setup] Datenverzeichnis ${DATA_DIR} nicht beschreibbar – bei Bind-Mount Besitzrechte/UID-Mapping prüfen." >&2
   exit 1
 fi
-if ! find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name 'lost+found' -exec chown -R "$SMB_USER:$SMB_USER" {} +; then
+if ! find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name 'lost+found' -exec chown -R "$SERVICE_USER:$SERVICE_USER" {} +; then
   echo "[setup] Inhalte von ${DATA_DIR} nicht übertragbar – bei Bind-Mount Besitzrechte/UID-Mapping prüfen." >&2
   exit 1
 fi
@@ -975,6 +992,8 @@ for required in \
   "$APP_DIR/app/backend/requirements.txt" \
   "$APP_DIR/app/frontend/dist/index.html" \
   "$APP_DIR/deploy/habackup-web.service" \
+  "$APP_DIR/deploy/habackup-ctl.py" \
+  "$APP_DIR/deploy/habackup-ctl.service" \
   "$APP_DIR/deploy/smb.conf.template"; do
   [[ -f "$required" ]] || { echo "[setup] Datei fehlt im Repo: $required" >&2; exit 1; }
 done
@@ -988,11 +1007,17 @@ fi
   echo "[setup] Python-Abhängigkeiten fehlen nach pip install" >&2; exit 1;
 }
 
-# Vorherige Zugangsdaten/Hash lesen (Update: leere neue Werte = behalten).
+# Vorherige Zugangsdaten/Hash/Schwellen lesen (Update: leere neue Werte = behalten).
 OLD_HASH=""
+OLD_WARN=""
+OLD_ERROR=""
 if [[ -f "$ENV_FILE" ]]; then
   OLD_HASH=$(grep -E '^HB_AUTH_PASSWORD_HASH=' "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)
+  OLD_WARN=$(grep -E '^HB_WARN_HOURS=' "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)
+  OLD_ERROR=$(grep -E '^HB_ERROR_HOURS=' "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)
 fi
+if ! [[ "$OLD_WARN" =~ ^[0-9]+([.][0-9]+)?$ ]]; then OLD_WARN="36"; fi
+if ! [[ "$OLD_ERROR" =~ ^[0-9]+([.][0-9]+)?$ ]]; then OLD_ERROR="168"; fi
 OLD_SMB_PASSWORD=""
 OLD_AUTH_PASSWORD=""
 if [[ -f "$CREDS_FILE" ]]; then
@@ -1020,6 +1045,7 @@ sed \
   -e "s|__HB_ALLOW__|${ALLOW}|g" \
   -e "s|__HB_SHARE__|${SHARE_NAME}|g" \
   -e "s|__HB_SMB_USER__|${SMB_USER}|g" \
+  -e "s|__HB_SERVICE_USER__|${SERVICE_USER}|g" \
   -e "s|__HB_DATA_DIR__|${DATA_DIR}|g" \
   "$APP_DIR/deploy/smb.conf.template" > "$TMP_CONF"
 if ! testparm -s "$TMP_CONF" >/dev/null 2>&1; then
@@ -1084,8 +1110,8 @@ HB_ALLOW=${ALLOW}
 HB_AUTH_USER=${AUTH_USER}
 HB_AUTH_PASSWORD_HASH=${FINAL_HASH}
 HB_FRONTEND_DIST=${APP_DIR}/app/frontend/dist
-HB_WARN_HOURS=36
-HB_ERROR_HOURS=168
+HB_WARN_HOURS=${OLD_WARN}
+HB_ERROR_HOURS=${OLD_ERROR}
 LANG=C.UTF-8
 LC_ALL=C.UTF-8
 PYTHONDONTWRITEBYTECODE=1
@@ -1093,10 +1119,10 @@ PYTHONUNBUFFERED=1
 ENVEOF
 
 log "Dateirechte setzen"
-chown -R root:"$SMB_USER" "$APP_DIR"
+chown -R root:"$SERVICE_USER" "$APP_DIR"
 chmod -R g+rX,o-rwx "$APP_DIR"
 chmod 700 "$APP_DIR/.git" 2>/dev/null || true
-chown root:"$SMB_USER" "$TMP_ENV"
+chown root:"$SERVICE_USER" "$TMP_ENV"
 chmod 640 "$TMP_ENV"
 mv "$TMP_ENV" "$ENV_FILE"
 
@@ -1104,10 +1130,24 @@ APP_VER=$(cd "$APP_DIR/app/backend" && "$APP_DIR/.venv/bin/python" -c 'import ha
 echo "$APP_VER" > "$APP_DIR/.version"
 chmod 644 "$APP_DIR/.version"
 
-log "systemd-Unit installieren"
+log "systemd-Units und Einstellungsdienst installieren"
 install -m 0644 "$APP_DIR/deploy/habackup-web.service" "/etc/systemd/system/${SERVICE_NAME}.service"
+install -m 0644 "$APP_DIR/deploy/habackup-ctl.service" "/etc/systemd/system/${HELPER_SERVICE}.service"
+install -m 0755 -o root -g root "$APP_DIR/deploy/habackup-ctl.py" /usr/local/sbin/habackup-ctl
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || systemctl enable "$SERVICE_NAME"
+systemctl enable "$HELPER_SERVICE" >/dev/null 2>&1 || systemctl enable "$HELPER_SERVICE"
+systemctl restart "$HELPER_SERVICE"
+HELPER_SOCKET_OK=""
+for _ in $(seq 1 40); do
+  if [[ -S /run/habackup/ctl.sock ]]; then HELPER_SOCKET_OK=1; break; fi
+  sleep 0.5
+done
+if [[ -z "$HELPER_SOCKET_OK" ]]; then
+  echo "[setup] Einstellungsdienst ${HELPER_SERVICE} ist nicht bereit (Socket /run/habackup/ctl.sock fehlt)" >&2
+  systemctl status "$HELPER_SERVICE" --no-pager -l >&2 || true
+  exit 1
+fi
 systemctl restart "$SERVICE_NAME"
 
 log "Healthcheck (Port ${PORT})"
@@ -1221,6 +1261,12 @@ verify() {
     msg_err "Samba (${SMB_SERVICE}) ist NICHT aktiv"
     ok=0
   fi
+  if pct exec "$CTID" -- systemctl is-active --quiet habackup-ctl 2>/dev/null && pct exec "$CTID" -- bash -c 'test -S /run/habackup/ctl.sock' 2>/dev/null; then
+    msg_ok "Einstellungsdienst habackup-ctl ist aktiv (Unix-Socket bereit)"
+  else
+    msg_err "Einstellungsdienst habackup-ctl ist NICHT aktiv oder Socket fehlt"
+    ok=0
+  fi
 
   for ((i = 1; i <= 60; i++)); do
     body=$(curl -fsSL --max-time 10 "$url" 2>/dev/null || true)
@@ -1282,39 +1328,64 @@ verify() {
 
 summary() {
   local mode=${1:-fresh}
-  local app_ver cfg rootfs mp0 smb_pw auth_pw
+  local app_ver cfg rootfs mp0
+  local dash_user dash_pw smb_server smb_share smb_user smb_pw
   app_ver=$(pct exec "$CTID" -- cat "$INSTALL_DIR/.version" 2>/dev/null | tr -d '[:space:]' || true)
   cfg=$(pct config "$CTID" 2>/dev/null || true)
   rootfs=$(printf '%s\n' "$cfg" | awk -F': ' '/^rootfs:/ {print $2; exit}')
   mp0=$(printf '%s\n' "$cfg" | awk -F': ' '/^mp0:/ {print $2; exit}')
-  if [[ "$mode" == "fresh" ]]; then
-    smb_pw="$SMB_PASSWORD"
-    auth_pw="$AUTH_PASSWORD"
-  else
-    if [[ -n "$SMB_PASSWORD" ]]; then smb_pw="${SMB_PASSWORD} (neu)"; else smb_pw="unverändert"; fi
-    if [[ -n "$AUTH_PASSWORD" ]]; then auth_pw="${AUTH_PASSWORD} (neu)"; else auth_pw="unverändert"; fi
-  fi
+
+  # Immer die aktuell gültigen Zugangsdaten aus dem Container ausgeben – auch
+  # nach UI-Änderungen oder bei einem Update. Passwörter werden nie gekürzt.
+  dash_user=$(read_ct_creds DASHBOARD_USER | tr -d '\r' || true)
+  dash_pw=$(read_ct_creds DASHBOARD_PASSWORD | tr -d '\r' || true)
+  smb_server=$(read_ct_creds SMB_SERVER | tr -d '[:space:]\r' || true)
+  smb_share=$(read_ct_creds SMB_SHARE | tr -d '[:space:]\r' || true)
+  smb_user=$(read_ct_creds SMB_USER | tr -d '[:space:]\r' || true)
+  smb_pw=$(read_ct_creds SMB_PASSWORD | tr -d '\r' || true)
+  dash_user=${dash_user:-$AUTH_USER}
+  smb_server=${smb_server:-$CT_IP}
+  smb_share=${smb_share:-$SHARE_NAME}
+  smb_user=${smb_user:-$SMB_USER}
+  if [[ -z "$dash_pw" ]]; then dash_pw="${AUTH_PASSWORD:-<nicht gesetzt>}"; fi
+  if [[ -z "$smb_pw" ]]; then smb_pw="${SMB_PASSWORD:-<nicht gesetzt>}"; fi
 
   printf '\n'
   msg_ok "${APP_NAME} wurde erfolgreich installiert."
-  printf '  Dashboard : %shttp://%s:%s/%s\n' "$GN" "$CT_IP" "$APP_PORT" "$CL"
-  printf '  Dashboard-Login : Benutzer %s / Passwort %s\n' "$AUTH_USER" "$auth_pw"
-  printf '  SMB-Share : \\\\%s\\%s\n' "$CT_IP" "$SHARE_NAME"
-  printf '  SMB-Login : Benutzer %s / Passwort %s\n' "$SMB_USER" "$smb_pw"
+  printf '\n'
+  printf '%s════════════════════════════════════════════════════════════════%s\n' "$GN" "$CL"
+  printf '  ZUGANGSDATEN – bitte jetzt notieren\n'
+  printf '%s════════════════════════════════════════════════════════════════%s\n' "$GN" "$CL"
+  printf '  Dashboard-URL       : http://%s:%s/\n' "$smb_server" "$APP_PORT"
+  printf '  Dashboard-Benutzer  : %s\n' "$dash_user"
+  printf '  Dashboard-Passwort  : %s\n' "$dash_pw"
+  printf '  ────────────────────────────────────────────────────────────────\n'
+  printf '  SMB-Server          : %s\n' "$smb_server"
+  printf '  SMB-Freigabe        : %s\n' "$smb_share"
+  printf '  SMB-Pfad            : \\\\%s\\%s\n' "$smb_server" "$smb_share"
+  printf '  SMB-Benutzer        : %s\n' "$smb_user"
+  printf '  SMB-Passwort        : %s\n' "$smb_pw"
+  if [[ "$mode" == "fresh" && -n "$CT_PASSWORD" ]]; then
+    printf '  ────────────────────────────────────────────────────────────────\n'
+    printf '  Root-Benutzer (CT)  : root\n'
+    printf '  Root-Passwort (CT)  : %s (wird im Klartext angezeigt – danach ändern!)\n' "$CT_PASSWORD"
+  fi
+  printf '%s════════════════════════════════════════════════════════════════%s\n' "$GN" "$CL"
+  printf '  Alles änderbar im Dashboard unter „Einstellungen“ (Samba-Freigabe,\n'
+  printf '  SMB-Login, Dashboard-Zugang, Port, Ampel) – ohne SSH.\n'
+  printf '  Diese Daten liegen auch im Container: /root/ha-backup-credentials.txt\n'
+  printf '\n'
   printf '  Hostname  : %s\n' "$APP_SLUG"
   printf '  CTID      : %s\n' "$CTID"
   printf '  Version   : %s (Installer v%s)\n' "${app_ver:-$INSTALLER_VERSION}" "$INSTALLER_VERSION"
   printf '  Rootfs    : %s\n' "${rootfs:-${DISK} GB auf ${STORAGE}}"
   printf '  Daten     : %s\n' "${mp0:-${DATA_SIZE} GB auf ${DATA_STORAGE}}"
-  if [[ "$mode" == "fresh" && -n "$CT_PASSWORD" ]]; then
-    printf '  Root-PW   : %s (wird im Klartext angezeigt – danach ändern!)\n' "$CT_PASSWORD"
-  fi
-  printf '  Zugang    : /root/ha-backup-credentials.txt im Container (0600)\n'
   printf '\n'
   printf '  Nächster Schritt in Home Assistant:\n'
   printf '    Einstellungen → System → Speicher → Speicher hinzufügen\n'
-  printf '    Typ Samba/Windows (CIFS), Nutzung Backup, Server %s, Freigabe %s,\n' "$CT_IP" "$SHARE_NAME"
-  printf '    Benutzer %s, Passwort wie oben. Danach unter Backups → Backup-Einstellungen → Orte aktivieren.\n' "$SMB_USER"
+  printf '    Typ Samba/Windows (CIFS), Nutzung Backup, Server %s, Freigabe %s,\n' "$smb_server" "$smb_share"
+  printf '    Benutzer %s, Passwort %s.\n' "$smb_user" "$smb_pw"
+  printf '    Danach unter Backups → Backup-Einstellungen → Orte aktivieren.\n'
   printf '\n'
   printf '  Update    : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --update\n' "$CTID" "${RAW_URL}"
   printf '  Status    : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --status\n' "$CTID" "${RAW_URL}"
