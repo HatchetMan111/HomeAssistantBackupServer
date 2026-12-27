@@ -332,10 +332,21 @@ def render_smb_conf(cfg: Config, *, share: str, smb_user: str, allow: str) -> st
 
 
 def restart_samba(cfg: Config) -> None:
-    run(["systemctl", "restart", cfg.smb_service], timeout=30)
+    # systemd begrenzt Startvorgänge (Default 5 in 10 s). Bei mehreren
+    # Einstellungsänderungen kurz hintereinander kann smbd sonst in
+    # "start-limit-hit" laufen; reset-failed setzt den Zähler zurück.
+    run(["systemctl", "reset-failed", cfg.smb_service], check=False, timeout=10)
+    proc = run(["systemctl", "restart", cfg.smb_service], check=False, timeout=30)
+    if proc.returncode != 0:
+        time.sleep(1)
+        run(["systemctl", "reset-failed", cfg.smb_service], check=False, timeout=10)
+        proc = run(["systemctl", "restart", cfg.smb_service], check=False, timeout=30)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().replace("\n", " ")[:300]
+        raise HelperError(f"smbd konnte nicht neu gestartet werden: {detail or 'unbekannter Fehler'}")
     for _ in range(30):
-        proc = run(["systemctl", "is-active", cfg.smb_service], check=False, timeout=5)
-        if proc.stdout.strip() == "active":
+        check = run(["systemctl", "is-active", cfg.smb_service], check=False, timeout=5)
+        if check.stdout.strip() == "active":
             return
         time.sleep(0.5)
     raise HelperError("smbd ist nach dem Neustart nicht aktiv.")

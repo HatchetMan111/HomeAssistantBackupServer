@@ -299,10 +299,48 @@ def test_files_and_actions() -> None:
         ctl.os.chown = original_chown  # type: ignore[assignment]
 
 
+def test_restart_samba_resets_limit() -> None:
+    cfg = ctl.Config()
+    original_run = ctl.run
+    original_sleep = ctl.time.sleep
+    calls: list[tuple] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(tuple(cmd))
+        if tuple(cmd[:2]) == ("systemctl", "reset-failed"):
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if tuple(cmd[:2]) == ("systemctl", "restart"):
+            # Erster Restart scheitert (simuliertes start-limit-hit), zweiter klappt.
+            failed = sum(1 for c in calls if c[:2] == ("systemctl", "restart")) == 1
+            return SimpleNamespace(returncode=1 if failed else 0, stdout="", stderr="start-limit-hit" if failed else "")
+        if tuple(cmd[:2]) == ("systemctl", "is-active"):
+            return SimpleNamespace(returncode=0, stdout="active\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    ctl.run = fake_run  # type: ignore[assignment]
+    ctl.time.sleep = lambda _s: None  # type: ignore[assignment]
+    try:
+        ctl.restart_samba(cfg)
+        check("restart_samba reset-failed + Retry", calls.count(("systemctl", "reset-failed", "smbd")) == 2 and calls.count(("systemctl", "restart", "smbd")) == 2)
+        check("restart_samba Start neu versucht nach reset-failed", calls[:3] == [("systemctl", "reset-failed", "smbd"), ("systemctl", "restart", "smbd"), ("systemctl", "reset-failed", "smbd")], str(calls[:4]))
+
+        def always_fail(cmd, **kwargs):
+            if tuple(cmd[:2]) == ("systemctl", "restart"):
+                return SimpleNamespace(returncode=1, stdout="", stderr="immer kaputt")
+            return SimpleNamespace(returncode=0, stdout="active\n", stderr="")
+
+        ctl.run = always_fail  # type: ignore[assignment]
+        expect_error("restart_samba Fehler wird gemeldet", lambda: ctl.restart_samba(cfg))
+    finally:
+        ctl.run = original_run  # type: ignore[assignment]
+        ctl.time.sleep = original_sleep  # type: ignore[assignment]
+
+
 def main() -> int:
     test_validation()
     test_cli_check()
     test_files_and_actions()
+    test_restart_samba_resets_limit()
     print("\n==============================================")
     print(f"Helfer-Checks: {CHECKS} bestanden, {FAILED} Fehler")
     print("==============================================")
