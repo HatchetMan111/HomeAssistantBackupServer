@@ -572,9 +572,16 @@ resolve_existing_ctid() {
 }
 
 read_ct_env() { # <KEY>
-  local key=$1
+  local key=$1 value=""
   [[ "$key" =~ ^[A-Z_]+$ ]] || return 1
-  pct exec "$CTID" -- bash -c "grep -E '^${key}=' '${INSTALL_DIR}/.env.runtime' 2>/dev/null | tail -n 1 | cut -d= -f2-" 2>/dev/null || true
+  value=$(pct exec "$CTID" -- bash -c "grep -E '^${key}=' '${INSTALL_DIR}/.env.runtime' 2>/dev/null | tail -n 1 | cut -d= -f2-" 2>/dev/null || true)
+  value="${value%$'\r'}"
+  # Ältere Installationen schrieben HB_ALLOW in Anführungszeichen – beim Lesen entfernen.
+  if [[ "$value" == \"*\" ]]; then
+    value="${value#\"}"
+    value="${value%\"}"
+  fi
+  printf '%s' "$value"
 }
 
 read_ct_creds() { # <KEY>
@@ -1045,16 +1052,25 @@ fi
 log "SMB-Selbsttest (schreiben, lesen, löschen)"
 TMP_SRC=$(mktemp /tmp/habackup-selftest.XXXXXX)
 AUTHFILE=$(mktemp /tmp/habackup-smb.XXXXXX)
+SMB_ERR=$(mktemp /tmp/habackup-smberr.XXXXXX)
 chmod 600 "$AUTHFILE"
 printf 'selftest-%s\n' "$(date +%s)" > "$TMP_SRC"
 printf 'username = %s\npassword = %s\ndomain = WORKGROUP\n' "$SMB_USER" "$FINAL_SMB_PASSWORD" > "$AUTHFILE"
-if ! smbclient "//127.0.0.1/${SHARE_NAME}" -A "$AUTHFILE" -c "put ${TMP_SRC} .habackup-selftest; ls .habackup-selftest; rm .habackup-selftest" >/dev/null 2>&1; then
-  echo "[setup] SMB-Selbsttest fehlgeschlagen (Freigabe ${SHARE_NAME}, Benutzer ${SMB_USER})" >&2
+SMB_TEST_OK=""
+for _ in $(seq 1 8); do
+  if smbclient "//127.0.0.1/${SHARE_NAME}" -A "$AUTHFILE" -c "put ${TMP_SRC} .habackup-selftest; ls .habackup-selftest; rm .habackup-selftest" >/dev/null 2>"$SMB_ERR"; then
+    SMB_TEST_OK=1
+    break
+  fi
+  sleep 1
+done
+if [[ -z "$SMB_TEST_OK" ]]; then
+  echo "[setup] SMB-Selbsttest fehlgeschlagen (Freigabe ${SHARE_NAME}, Benutzer ${SMB_USER}): $(cat "$SMB_ERR" 2>/dev/null | tail -n 3 | tr '\n' ' ')" >&2
   smbclient "//127.0.0.1/${SHARE_NAME}" -A "$AUTHFILE" -c 'ls' >&2 || true
-  rm -f "$TMP_SRC" "$AUTHFILE"
+  rm -f "$TMP_SRC" "$AUTHFILE" "$SMB_ERR"
   exit 1
 fi
-rm -f "$TMP_SRC" "$AUTHFILE"
+rm -f "$TMP_SRC" "$AUTHFILE" "$SMB_ERR"
 
 log "Laufzeitkonfiguration schreiben (${ENV_FILE})"
 TMP_ENV=$(mktemp "$APP_DIR/.env.runtime.XXXXXX")
@@ -1064,7 +1080,7 @@ HB_PORT=${PORT}
 HB_DATA_DIR=${DATA_DIR}
 HB_SHARE_NAME=${SHARE_NAME}
 HB_SMB_USER=${SMB_USER}
-HB_ALLOW="${ALLOW}"
+HB_ALLOW=${ALLOW}
 HB_AUTH_USER=${AUTH_USER}
 HB_AUTH_PASSWORD_HASH=${FINAL_HASH}
 HB_FRONTEND_DIST=${APP_DIR}/app/frontend/dist

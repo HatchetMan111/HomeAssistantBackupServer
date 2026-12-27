@@ -174,7 +174,10 @@ def run(args: argparse.Namespace) -> int:
         age_text = page.inner_text('[data-testid="status-age"]').strip()
         c.expect("Alter des letzten Backups angezeigt", "vor" in age_text or "gerade" in age_text, age_text)
         body_text = page.inner_text("body")
-        c.expect("Share-Karte zeigt Server-IP", page.locator('[data-testid="share-card"]').inner_text().find("192.168.178.60") >= 0)
+        share_text = page.locator('[data-testid="share-card"]').inner_text()
+        c.expect("Share-Karte: Samba läuft", "Samba läuft" in share_text, share_text[:100])
+        if args.expect_ip:
+            c.expect("Share-Karte zeigt Server-IP", args.expect_ip in share_text, share_text[:160])
         c.expect("Einrichtungshilfe sichtbar", page.locator('[data-testid="setup-guide"]').is_visible())
         c.expect("Einrichtungshilfe nennt CIFS", "Samba/Windows (CIFS)" in page.locator('[data-testid="setup-guide"]').inner_text())
         backup_items = page.locator('[data-testid="backup-list"] .backup-item').count()
@@ -319,6 +322,7 @@ def main() -> int:
     parser.add_argument("--user", default="admin")
     parser.add_argument("--password", required=True)
     parser.add_argument("--screenshots-dir", default="")
+    parser.add_argument("--expect-ip", default="")
     args = parser.parse_args()
     return run(args)
 
