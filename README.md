@@ -12,7 +12,7 @@ Ein kleiner, unprivilegierter LXC mit **Samba-Freigabe für Home-Assistant-Backu
 
 **Einstellungen im Dashboard:** ![Einstellungen](docs/preview-settings.png)
 
-> Screenshots der Live-Instanz (CT 123 auf ProxSmartHome). Die drei Demo-Backup-Dateien wurden für die Aufnahme in die Freigabe gelegt und danach wieder entfernt.
+> Screenshots der frisch installierten Live-Instanz (CT 100 auf ProxSmartHome, 29.12.2026). Die drei Demo-Backup-Dateien wurden für die Aufnahme in die Freigabe gelegt und danach wieder entfernt.
 
 ---
 
@@ -219,27 +219,27 @@ Typische Fehlerbilder:
 
 ### Live-Nachweis
 
-**27.12.2026 – ProxSmartHome (Proxmox VE 9.1.1), Code-Stand `bffd6f5` (App/Installer v1.1.0)**, Installation/Update über den veröffentlichten One-Liner:
+**29.12.2026 – ProxSmartHome (Proxmox VE 9.1.1), Code-Stand `3bb8c0a` (App/Installer/Helfer v1.1.0)** – **frische interaktive Installation** über den exakt in diesem README stehenden One-Liner:
 
 | Punkt | Ergebnis |
 | --- | --- |
-| Container | CT **123** `habackup`, unprivileged, 1 vCPU / 512 MB RAM, `onboot: 1` |
-| Netzwerk | DHCP, **10.120.1.145**; Dashboard `http://10.120.1.145:8080/` |
-| Storage | rootfs `local-lvm` 4 GB (thin), Datenvolumen `mp0` 8 GB auf `local-lvm` → `/srv/ha-backup` (bewusst klein, weil der Thin-Pool des Testhosts nur knapp Platz hatte; Default sind 32 GB) |
-| Installation/Update | Erstinstallation 1.0.0, danach `--update` auf 1.1.0 und Helfer-Fix `bffd6f5` → jeweils **Exit 0**; bestehende `smb.conf`/Credentials blieben hashgleich, Daten erhalten; Summary zeigt am Ende den Block **ZUGANGSDATEN** mit Dashboard- und SMB-Benutzer/-Passwort |
-| Dienste | `habackup-web`, `habackup-ctl` und `smbd` `active`/`enabled`; `/health` 200 (`version 1.1.0`); `/api/status`, `/api/settings`, `/api/credentials` ohne Login 401, mit Login 200 |
-| Samba-Basis | `hosts allow = 127.0.0.1 192.168.178.0/24`; Loopback erlaubt, Zugriff von nicht erlaubter IP (Container-IP) wird mit `NT_STATUS_INVALID_NETWORK_RESPONSE` abgelehnt |
-| Einstellungen live | **Allowlist** über UI und API ergänzt/zurückgesetzt → `smb.conf` und Env angepasst, SMB-Selbsttest grün; **SMB-Passwort** geändert → neues Passwort funktioniert, altes abgelehnt, zurückgesetzt; **Share-Name** umbenannt → SMB-Login und Dashboard-Status folgen, zurückbenannt; **SMB-Benutzer** `habackuptest` angelegt → Systembenutzer + Login funktionieren, alter Benutzer abgelehnt, zurückgesetzt und aufgeräumt; **Ampelschwellen** 48/240 und zurück; **Dashboard-Passwort** geändert → alter Login 401, neuer 200, zurückgesetzt; **Port** 8080→8081→8080 → `habackup-web` neu gestartet, Health/API auf neuem Port, Credentials-URL und Env folgen, zurückgestellt. Alle Prüfungen grün, Endzustand = Ausgangszustand |
-| UI-Check | **91/91** grün über SSH-Tunnel (`127.0.0.1:18080`): Übersicht, Zugangsdaten-Karte, Einstellungsseite inkl. Limits-Save über UI→API→Helfer, Desktop/Tablet/Mobile 320–430 px, PWA/Service Worker/Offline; Screenshots `docs/preview.png`, `docs/preview-mobile.png`, `docs/preview-settings.png` |
-| Backups | Für die Screenshots lagen drei Demo-Dateien in der Freigabe; danach entfernt → Dashboard „Noch kein Backup“, Health `empty` |
-| HA-Nähe | Container erreicht `http://192.168.178.53:8123/` mit HTTP 200 (Ping OK) – die HA-IP liegt in der Samba-Allowlist |
+| Interaktiver Ablauf | One-Liner ohne Argumente ausgeführt; auf die Abfragen: Container-ID **Enter** (Default = nächste freie ID **100**), statische IP **Enter** (DHCP), Datenvolumen **`8`** GB, alternativer Datenpfad **Enter** (kein Bind-Mount), HA-IP/CIDR **`192.168.178.0/24`**, Root-Passwort **Enter** (generiert) → Installation **Exit 0**, keine Rückfrage hing, keine Fehlermeldung |
+| Ausgabe am Ende | Hervorgehobener Block **ZUGANGSDATEN** mit Dashboard-URL, Dashboard-Benutzer + Passwort, SMB-Server, Freigabe, Pfad, SMB-Benutzer + Passwort, Root-Benutzer + Root-Passwort (bei Neuinstallation); identische Werte in `/root/ha-backup-credentials.txt` (Modus 600, root) und in der Zugangsdaten-Karte des Dashboards |
+| Container | CT **100** `habackup`, unprivileged, 1 vCPU / 512 MB RAM, `onboot: 1`, Features `nesting=1,keyctl=1`, DHCP **10.120.1.88**; Dashboard `http://10.120.1.88:8080/` |
+| Storage | Automatische Wahl: **`local`** (dir) für rootfs 4 GB (`local:100/vm-100-disk-0.raw`) und Datenvolumen 8 GB (`local:100/vm-100-disk-1.raw`, `mp=/srv/ha-backup`). Der Thin-Pool `local-lvm` lag bei ~85 % Belegung und fiel damit korrekt unter die 25-%-Reserve-Regel; der dokumentierte Fallback auf `local` mit 2-GB-Reserve funktionierte |
+| Dienste/API | `habackup-web`, `smbd`, `habackup-ctl` `active`/`enabled`; `/health` 200 (`version 1.1.0`); `/api/status`, `/api/settings`, `/api/credentials` ohne Login 401, mit Login 200; Settings: Allowlist `127.0.0.1 192.168.178.0/24`, Port 8080, Ampel 36/168 h |
+| Samba | Loopback-Selbsttest per `smbclient` (put/ls/rm) **OK**; Zugriff über nicht erlaubte Container-IP abgelehnt; `hosts allow = 127.0.0.1 192.168.178.0/24`; Container erreicht Home Assistant unter `http://192.168.178.53:8123/` mit HTTP 200 |
+| UI-Check frisch | **91/91** grün über SSH-Tunnel (`127.0.0.1:18080`): Login, Zugangsdaten-Karte (Werte maskiert/einblendbar/kopierbar), Einstellungsseite inkl. Limits-Save über UI→API→Helferdienst, Mobile 320–430 px, Tablet 768 px, Desktop 1024–1920 px, PWA/Service Worker/Offline; Screenshots `docs/preview.png`, `docs/preview-mobile.png`, `docs/preview-settings.png` von dieser Instanz |
+| Backups | Drei Demo-Dateien für Backup-Liste/Screenshots direkt in `/srv/ha-backup` angelegt; danach entfernt → Dashboard „Noch kein Backup“, Health `empty`, Share leer |
+| Status/Update | Dokumentierter `--status` **ohne CTID**: „Container 100 (habackup) automatisch gefunden“, **Exit 0**, alle drei Dienste aktiv. Dokumentierter `--update` **ohne CTID**: **Exit 0**, SHA-256 von `smb.conf` und Credentials-Datei unverändert, Daten erhalten, `ZUGANGSDATEN`-Block erneut ausgegeben |
+| Einstellungen (Funktionstests) | Auf dem frischen CT 100 per UI-Check: Zugangsdaten-Karte und Limits-Save über UI→Helferdienst. Die vollständigen Schreibtest (Allowlist via UI+API, SMB-Passwort, Share-Name, SMB-Benutzer anlegen/entfernen, Dashboard-Passwort, Port 8080→8081→8080) liefen am 27.12.2026 auf dem damaligen Test-CT 123 mit demselben v1.1.0-Code und waren alle grün |
 
 **Im Zuge des Umbaus/Live-Tests gefundene und behobene Fehler:**
 1. `chown -R` über das frisch formatierte Datenvolumen scheiterte im unprivilegierten LXC an `lost+found` → Mountpunkt einzeln chownen, Inhalt mit `! -name lost+found`, Samba blendet `lost+found` per `veto files` aus (`a274767`).
 2. Anführungszeichen um `HB_ALLOW` in `.env.runtime` landeten in `smb.conf` und SMB-Selbsttest ohne Retry → Quotes beim Lesen entfernen, ohne Quotes schreiben, Selbsttest bis zu 8× (`a274767`).
 3. Mehrere Samba-Änderungen in kurzer Folge liefen in systemds `start-limit-hit` für `smbd`; der Helferdienst setzt jetzt vor jedem Neustart mit `systemctl reset-failed smbd` den Startzähler zurück und versucht es einmal erneut (`bffd6f5`).
 
-**Noch offen (manueller Schritt in Home Assistant):** Netzwerkspeicher unter *Einstellungen → System → Speicher → Speicher hinzufügen* (CIFS, Server `10.120.1.145`, Freigabe `habackup`, Nutzung **Backup**, Benutzer `habackup`, Passwort aus der Zugangsdaten-Karte bzw. Installer-Zusammenfassung) eintragen, unter *Backups → Backup-Einstellungen → Orte* aktivieren, manuelles Backup starten und einmal einen Restore testen. Ein HA-Login/Token lag nicht vor; der Test-Container bleibt auf ProxSmartHome laufen, bis Phil ihn behalten oder mit `--uninstall --yes` entfernen möchte.
+**Noch offen (manueller Schritt in Home Assistant):** Netzwerkspeicher unter *Einstellungen → System → Speicher → Speicher hinzufügen* (CIFS, Server `10.120.1.88`, Freigabe `habackup`, Nutzung **Backup**, Benutzer `habackup`, Passwort aus der Zugangsdaten-Karte bzw. Installer-Zusammenfassung) eintragen, unter *Backups → Backup-Einstellungen → Orte* aktivieren, manuelles Backup starten und einmal einen Restore testen. Ein HA-Login/Token lag nicht vor; der Test-Container **CT 100** bleibt auf ProxSmartHome laufen, bis Phil ihn behalten oder mit `--uninstall --yes` entfernen möchte.
 
 ---
 
