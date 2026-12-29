@@ -39,7 +39,7 @@ bash -c "$(wget --no-cache --no-cookies --header="Cache-Control: no-cache" -qLO 
   -- --data-size 64 --data-path /mnt/usb/ha-backup --ha-ip 192.168.1.20
 ```
 
-**Am Ende gibt der Installer einen hervorgehobenen Block `ZUGANGSDATEN` aus** (auch bei `--update`): Dashboard-URL, **Dashboard-Benutzer + Passwort**, SMB-Server, Freigabe, Pfad, **SMB-Benutzer + Passwort** – bei Neuinstallation zusätzlich Root-Benutzer + Root-Passwort. Dieselben Daten liegen im Container unter `/root/ha-backup-credentials.txt` (0600) und sind nach dem Anmelden in der **Zugangsdaten-Karte** des Dashboards sichtbar (mit Anzeigen/Kopieren). Alles Weitere stellst du dort unter **Einstellungen** ein.
+**Als letzter Block gibt der Installer `JETZT ANMELDEN – ZUGANGSDATEN` aus** (auch bei `--update`), damit man sich sofort anmelden kann: Dashboard-URL, **Dashboard-Benutzer + Passwort**, SMB-Server, Freigabe, Pfad, **SMB-Benutzer + Passwort** – bei Neuinstallation zusätzlich Root-Benutzer + Root-Passwort. Dieselben Daten liegen im Container unter `/root/ha-backup-credentials.txt` (0600) und sind nach dem Anmelden in der **Zugangsdaten-Karte** des Dashboards sichtbar (mit Anzeigen/Kopieren). Alles Weitere stellst du dort unter **Einstellungen** ein.
 
 ---
 
@@ -203,7 +203,7 @@ Typische Fehlerbilder:
   ```bash
   PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest app/backend -q
   ```
-- **Mock-PVE-Harness:** 255 Checks – Help, `--print-inner` (Syntax/Substitution, Helfer-Installation, Socket-Warten), Options-Validierung, Storage-Wahl (Thin/Fallback/Bytes/voll/Daten zu groß/explizit), Template-Arch, VM-ID-Kollision, Install (Volume + `--data-path`), Passwort-Generierung, Allowlist, One-Liner-Formen, Idempotenz/`--force`, Update (Erhalt, gestoppt, neue Passwörter, Port, Share, Benutzer, HA-IP, Zugangsdaten in der Zusammenfassung), Status (läuft/gestoppt/fehlt), Uninstall (Bind-Daten bleiben), Fehlerkette/Verify-Fehler inkl. Helfer-Socket.
+- **Mock-PVE-Harness:** 257 Checks – Help, `--print-inner` (Syntax/Substitution, Helfer-Installation, Socket-Warten), Options-Validierung, Storage-Wahl (Thin/Fallback/Bytes/voll/Daten zu groß/explizit), Template-Arch, VM-ID-Kollision, Install (Volume + `--data-path`), Passwort-Generierung, Allowlist, One-Liner-Formen, Idempotenz/`--force`, Update (Erhalt, gestoppt, neue Passwörter, Port, Share, Benutzer, HA-IP, Zugangsdaten in der Zusammenfassung), Status (läuft/gestoppt/fehlt), Uninstall (Bind-Daten bleiben), Fehlerkette/Verify-Fehler inkl. Helfer-Socket.
   ```bash
   bash harness/run.sh
   ```
@@ -224,14 +224,14 @@ Typische Fehlerbilder:
 | Punkt | Ergebnis |
 | --- | --- |
 | Interaktiver Ablauf | One-Liner ohne Argumente ausgeführt; auf die Abfragen: Container-ID **Enter** (Default = nächste freie ID **100**), statische IP **Enter** (DHCP), Datenvolumen **`8`** GB, alternativer Datenpfad **Enter** (kein Bind-Mount), HA-IP/CIDR **`192.168.178.0/24`**, Root-Passwort **Enter** (generiert) → Installation **Exit 0**, keine Rückfrage hing, keine Fehlermeldung |
-| Ausgabe am Ende | Hervorgehobener Block **ZUGANGSDATEN** mit Dashboard-URL, Dashboard-Benutzer + Passwort, SMB-Server, Freigabe, Pfad, SMB-Benutzer + Passwort, Root-Benutzer + Root-Passwort (bei Neuinstallation); identische Werte in `/root/ha-backup-credentials.txt` (Modus 600, root) und in der Zugangsdaten-Karte des Dashboards |
+| Ausgabe am Ende | Hervorgehobener letzter Block **JETZT ANMELDEN – ZUGANGSDATEN** mit Dashboard-URL, Dashboard-Benutzer + Passwort, SMB-Server, Freigabe, Pfad, SMB-Benutzer + Passwort, Root-Benutzer + Root-Passwort (bei Neuinstallation); identische Werte in `/root/ha-backup-credentials.txt` (Modus 600, root) und in der Zugangsdaten-Karte des Dashboards |
 | Container | CT **100** `habackup`, unprivileged, 1 vCPU / 512 MB RAM, `onboot: 1`, Features `nesting=1,keyctl=1`, DHCP **10.120.1.88**; Dashboard `http://10.120.1.88:8080/` |
 | Storage | Automatische Wahl: **`local`** (dir) für rootfs 4 GB (`local:100/vm-100-disk-0.raw`) und Datenvolumen 8 GB (`local:100/vm-100-disk-1.raw`, `mp=/srv/ha-backup`). Der Thin-Pool `local-lvm` lag bei ~85 % Belegung und fiel damit korrekt unter die 25-%-Reserve-Regel; der dokumentierte Fallback auf `local` mit 2-GB-Reserve funktionierte |
 | Dienste/API | `habackup-web`, `smbd`, `habackup-ctl` `active`/`enabled`; `/health` 200 (`version 1.1.0`); `/api/status`, `/api/settings`, `/api/credentials` ohne Login 401, mit Login 200; Settings: Allowlist `127.0.0.1 192.168.178.0/24`, Port 8080, Ampel 36/168 h |
 | Samba | Loopback-Selbsttest per `smbclient` (put/ls/rm) **OK**; Zugriff über nicht erlaubte Container-IP abgelehnt; `hosts allow = 127.0.0.1 192.168.178.0/24`; Container erreicht Home Assistant unter `http://192.168.178.53:8123/` mit HTTP 200 |
 | UI-Check frisch | **91/91** grün über SSH-Tunnel (`127.0.0.1:18080`): Login, Zugangsdaten-Karte (Werte maskiert/einblendbar/kopierbar), Einstellungsseite inkl. Limits-Save über UI→API→Helferdienst, Mobile 320–430 px, Tablet 768 px, Desktop 1024–1920 px, PWA/Service Worker/Offline; Screenshots `docs/preview.png`, `docs/preview-mobile.png`, `docs/preview-settings.png` von dieser Instanz |
 | Backups | Drei Demo-Dateien für Backup-Liste/Screenshots direkt in `/srv/ha-backup` angelegt; danach entfernt → Dashboard „Noch kein Backup“, Health `empty`, Share leer |
-| Status/Update | Dokumentierter `--status` **ohne CTID**: „Container 100 (habackup) automatisch gefunden“, **Exit 0**, alle drei Dienste aktiv. Dokumentierter `--update` **ohne CTID**: **Exit 0**, SHA-256 von `smb.conf` und Credentials-Datei unverändert, Daten erhalten, `ZUGANGSDATEN`-Block erneut ausgegeben |
+| Status/Update | Dokumentierter `--status` **ohne CTID**: „Container 100 (habackup) automatisch gefunden“, **Exit 0**, alle drei Dienste aktiv. Dokumentierter `--update` **ohne CTID**: **Exit 0**, SHA-256 von `smb.conf` und Credentials-Datei unverändert, Daten erhalten, `JETZT ANMELDEN – ZUGANGSDATEN`-Block erneut ausgegeben |
 | Einstellungen (Funktionstests) | Auf dem frischen CT 100 per UI-Check: Zugangsdaten-Karte und Limits-Save über UI→Helferdienst. Die vollständigen Schreibtest (Allowlist via UI+API, SMB-Passwort, Share-Name, SMB-Benutzer anlegen/entfernen, Dashboard-Passwort, Port 8080→8081→8080) liefen am 27.12.2026 auf dem damaligen Test-CT 123 mit demselben v1.1.0-Code und waren alle grün |
 
 **Im Zuge des Umbaus/Live-Tests gefundene und behobene Fehler:**

@@ -1353,8 +1353,27 @@ summary() {
   printf '\n'
   msg_ok "${APP_NAME} wurde erfolgreich installiert."
   printf '\n'
+  printf '  Hostname  : %s\n' "$APP_SLUG"
+  printf '  CTID      : %s\n' "$CTID"
+  printf '  Version   : %s (Installer v%s)\n' "${app_ver:-$INSTALLER_VERSION}" "$INSTALLER_VERSION"
+  printf '  Rootfs    : %s\n' "${rootfs:-${DISK} GB auf ${STORAGE}}"
+  printf '  Daten     : %s\n' "${mp0:-${DATA_SIZE} GB auf ${DATA_STORAGE}}"
+  printf '\n'
+  printf '  Nächster Schritt in Home Assistant:\n'
+  printf '    Einstellungen → System → Speicher → Speicher hinzufügen\n'
+  printf '    Typ Samba/Windows (CIFS), Nutzung Backup, Server %s, Freigabe %s,\n' "$smb_server" "$smb_share"
+  printf '    Benutzer %s, Passwort: siehe ZUGANGSDATEN unten.\n' "$smb_user"
+  printf '    Danach unter Backups → Backup-Einstellungen → Orte aktivieren.\n'
+  printf '\n'
+  printf '  Update    : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --update\n' "$CTID" "${RAW_URL}"
+  printf '  Status    : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --status\n' "$CTID" "${RAW_URL}"
+  printf '  Entfernen : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --uninstall --yes\n' "$CTID" "${RAW_URL}"
+  printf '  Konsole   : pct enter %s\n' "$CTID"
+  printf '\n'
+  # Der Zugangsdaten-Block ist bewusst die letzte Ausgabe, damit Benutzer und
+  # Passwörter direkt nach dem Lauf sichtbar sind und man sich sofort anmelden kann.
   printf '%s════════════════════════════════════════════════════════════════%s\n' "$GN" "$CL"
-  printf '  ZUGANGSDATEN – bitte jetzt notieren\n'
+  printf '  JETZT ANMELDEN – ZUGANGSDATEN\n'
   printf '%s════════════════════════════════════════════════════════════════%s\n' "$GN" "$CL"
   printf '  Dashboard-URL       : http://%s:%s/\n' "$smb_server" "$APP_PORT"
   printf '  Dashboard-Benutzer  : %s\n' "$dash_user"
@@ -1374,23 +1393,6 @@ summary() {
   printf '  Alles änderbar im Dashboard unter „Einstellungen“ (Samba-Freigabe,\n'
   printf '  SMB-Login, Dashboard-Zugang, Port, Ampel) – ohne SSH.\n'
   printf '  Diese Daten liegen auch im Container: /root/ha-backup-credentials.txt\n'
-  printf '\n'
-  printf '  Hostname  : %s\n' "$APP_SLUG"
-  printf '  CTID      : %s\n' "$CTID"
-  printf '  Version   : %s (Installer v%s)\n' "${app_ver:-$INSTALLER_VERSION}" "$INSTALLER_VERSION"
-  printf '  Rootfs    : %s\n' "${rootfs:-${DISK} GB auf ${STORAGE}}"
-  printf '  Daten     : %s\n' "${mp0:-${DATA_SIZE} GB auf ${DATA_STORAGE}}"
-  printf '\n'
-  printf '  Nächster Schritt in Home Assistant:\n'
-  printf '    Einstellungen → System → Speicher → Speicher hinzufügen\n'
-  printf '    Typ Samba/Windows (CIFS), Nutzung Backup, Server %s, Freigabe %s,\n' "$smb_server" "$smb_share"
-  printf '    Benutzer %s, Passwort %s.\n' "$smb_user" "$smb_pw"
-  printf '    Danach unter Backups → Backup-Einstellungen → Orte aktivieren.\n'
-  printf '\n'
-  printf '  Update    : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --update\n' "$CTID" "${RAW_URL}"
-  printf '  Status    : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --status\n' "$CTID" "${RAW_URL}"
-  printf '  Entfernen : CTID=%s bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --uninstall --yes\n' "$CTID" "${RAW_URL}"
-  printf '  Konsole   : pct enter %s\n' "$CTID"
 }
 
 # ── Update ───────────────────────────────────────────────────────────────────

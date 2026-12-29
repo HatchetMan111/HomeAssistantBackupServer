@@ -489,6 +489,9 @@ expect_contains "Summary rootfs" "$LAST_OUT" "Rootfs    : local-lvm:vm-150-disk-
 expect_contains "Summary Daten" "$LAST_OUT" "Daten     : local-lvm:32,mp=/srv/ha-backup"
 expect_contains "Summary Update RAW_URL" "$LAST_OUT" "$RAW_URL"
 expect_contains "Summary CTID" "$LAST_OUT" "CTID=150"
+tail_after=$(printf '%s\n' "$LAST_OUT" | sed -n '/JETZT ANMELDEN/,$p')
+expect_contains "Summary endet mit Zugangsdaten" "$tail_after" "Dashboard-Passwort  : AuthPass123"
+expect_contains "Summary endet mit SMB-Passwort" "$tail_after" "SMB-Passwort        : SMBPass123"
 
 create_args=$(cat "$STATE/ct-150-create.log" 2>/dev/null || true)
 expect_contains "create hostname" "$create_args" "--hostname habackup"
